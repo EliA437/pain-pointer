@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useAuth } from './hooks/useAuth'
 import { useTheme } from './hooks/useTheme'
+import { usePlatformTabs } from './hooks/usePlatformTabs'
 import { Sidebar } from './components/layout/Sidebar'
 import { HomePage } from './components/pages/HomePage'
 import { ProfilePage } from './components/pages/ProfilePage'
@@ -45,6 +46,7 @@ function App() {
   const { user, loading, signInWithGoogle, signOut } = useAuth()
   const { theme, toggleTheme } = useTheme()
   const { pinnedSocials, addSocial, removeSocial } = usePinnedSocials()
+  const { getState, addTab, closeTab, setActiveTab } = usePlatformTabs()
 
   if (loading) {
     return (
@@ -58,9 +60,15 @@ function App() {
 
   const renderPage = () => {
     if (isSocialPage) {
+      const { tabs, activeTabId } = getState(currentPage)
       return (
         <SocialPage
           platform={currentPage}
+          tabs={tabs}
+          activeTabId={activeTabId}
+          onAddTab={(label, featureId) => addTab(currentPage, label, featureId)}
+          onCloseTab={(tabId) => closeTab(currentPage, tabId)}
+          onSetActiveTab={(tabId) => setActiveTab(currentPage, tabId)}
           onRemove={() => {
             removeSocial(currentPage as SocialPlatform)
             setCurrentPage('home')

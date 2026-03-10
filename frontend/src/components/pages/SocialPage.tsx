@@ -1,24 +1,46 @@
-import { useState } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import './SocialPage.css'
 import { getPlatform } from '../../platforms'
+import type { Platform } from '../../platforms'
+import { platformFeatures } from '../../features'
+import type { Feature } from '../../features'
+import type { Tab } from '../../hooks/usePlatformTabs'
+
+// ── Main component ─────────────────────────────────────
 
 interface SocialPageProps {
   platform: string
+  tabs: Tab[]
+  activeTabId: string
+  onAddTab: (label: string, featureId: string) => void
+  onCloseTab: (tabId: string) => void
+  onSetActiveTab: (tabId: string) => void
   onRemove: () => void
 }
 
-export function SocialPage({ platform, onRemove }: SocialPageProps) {
-  const [confirming, setConfirming] = useState(false)
+export function SocialPage({
+  platform,
+  tabs,
+  activeTabId,
+  onAddTab,
+  onCloseTab,
+  onSetActiveTab,
+  onRemove,
+}: SocialPageProps) {
+  const [confirmingRemove, setConfirmingRemove] = useState(false)
+  const [closingTabId, setClosingTabId] = useState<string | null>(null)
+
   const p = getPlatform(platform)
   if (!p) return null
 
-  const handleConfirmRemove = () => {
-    setConfirming(false)
-    onRemove()
-  }
+  const features = platformFeatures[platform] ?? []
+  const activeTab = tabs.find(t => t.id === activeTabId) ?? tabs[0]
+  const openFeatureIds = new Set(tabs.map(t => t.featureId))
+  const closingTab = tabs.find(t => t.id === closingTabId)
 
   return (
     <div className="social-page">
+      {/* Header */}
       <div className="social-header">
         <div
           className="social-platform-icon"
@@ -28,11 +50,192 @@ export function SocialPage({ platform, onRemove }: SocialPageProps) {
         </div>
         <div>
           <h1 className="social-title">{p.name}</h1>
-          <p className="social-subtitle">Your {p.name} content will appear here.</p>
+          <p className="social-subtitle">Your {p.name} research workspace.</p>
         </div>
       </div>
 
-      {/* Business overview */}
+      {/* Tab bar */}
+      <TabBar
+        tabs={tabs}
+        activeTabId={activeTabId}
+        accentColor={p.color}
+        features={features}
+        openFeatureIds={openFeatureIds}
+        onSelect={onSetActiveTab}
+        onRequestClose={setClosingTabId}
+        onAddTab={onAddTab}
+      />
+
+      {/* Tab content */}
+      <div className="social-tab-content">
+        {activeTab.featureId === 'overview' ? (
+          <OverviewContent p={p} />
+        ) : (
+          <FeatureTabContent featureId={activeTab.featureId} features={features} />
+        )}
+      </div>
+
+      {/* Remove from sidebar button */}
+      <button
+        className="social-remove-btn"
+        onClick={() => setConfirmingRemove(true)}
+        aria-label={`Remove ${p.name} from sidebar`}
+      >
+        Remove from sidebar
+      </button>
+
+      {/* Close-tab confirmation */}
+      {closingTabId && closingTab && (
+        <div className="confirm-overlay" onClick={() => setClosingTabId(null)}>
+          <div className="confirm-dialog" onClick={e => e.stopPropagation()}>
+            <h2 className="confirm-title">Close "{closingTab.label}"?</h2>
+            <p className="confirm-body">
+              This tab will be removed. You can reopen it from the&nbsp;+ menu anytime.
+            </p>
+            <div className="confirm-actions">
+              <button className="confirm-cancel" onClick={() => setClosingTabId(null)}>
+                Cancel
+              </button>
+              <button
+                className="confirm-remove"
+                onClick={() => { onCloseTab(closingTabId); setClosingTabId(null) }}
+              >
+                Close tab
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Remove-platform confirmation */}
+      {confirmingRemove && (
+        <div className="confirm-overlay" onClick={() => setConfirmingRemove(false)}>
+          <div className="confirm-dialog" onClick={e => e.stopPropagation()}>
+            <div
+              className="confirm-platform-icon"
+              style={{ background: p.bgGradient ?? p.color }}
+            >
+              <PlatformIcon id={p.id} />
+            </div>
+            <h2 className="confirm-title">Remove {p.name}?</h2>
+            <p className="confirm-body">
+              This will remove {p.name} from your sidebar. You can always add it back later.
+            </p>
+            <div className="confirm-actions">
+              <button className="confirm-cancel" onClick={() => setConfirmingRemove(false)}>
+                Cancel
+              </button>
+              <button className="confirm-remove" onClick={() => { setConfirmingRemove(false); onRemove() }}>
+                Remove
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ── Tab bar ────────────────────────────────────────────
+
+interface TabBarProps {
+  tabs: Tab[]
+  activeTabId: string
+  accentColor: string
+  features: Feature[]
+  openFeatureIds: Set<string>
+  onSelect: (id: string) => void
+  onRequestClose: (id: string) => void
+  onAddTab: (label: string, featureId: string) => void
+}
+
+function TabBar({ tabs, activeTabId, accentColor, features, openFeatureIds, onSelect, onRequestClose, onAddTab }: TabBarProps) {
+  const [dropdownOpen, setDropdownOpen] = useState(false)
+  const addBtnRef = useRef<HTMLButtonElement>(null)
+  const dropdownRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!dropdownOpen) return
+    function handler(e: MouseEvent) {
+      const t = e.target as Node
+      if (!addBtnRef.current?.contains(t) && !dropdownRef.current?.contains(t)) {
+        setDropdownOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', handler)
+    return () => document.removeEventListener('mousedown', handler)
+  }, [dropdownOpen])
+
+  return (
+    <div className="tab-bar-wrap">
+      <div className="tab-bar">
+        {tabs.map(tab => (
+          <button
+            key={tab.id}
+            className={`tab ${tab.id === activeTabId ? 'tab--active' : ''}`}
+            style={tab.id === activeTabId ? { '--tab-accent': accentColor } as React.CSSProperties : undefined}
+            onClick={() => onSelect(tab.id)}
+          >
+            <span className="tab-label">{tab.label}</span>
+            {tabs.length > 1 && tab.featureId !== 'overview' && (
+              <span
+                className="tab-close"
+                role="button"
+                aria-label={`Close ${tab.label}`}
+                onClick={e => { e.stopPropagation(); onRequestClose(tab.id) }}
+              >
+                <CloseIcon />
+              </span>
+            )}
+          </button>
+        ))}
+
+        {/* New tab button */}
+        <button
+          ref={addBtnRef}
+          className={`tab-add-btn ${dropdownOpen ? 'tab-add-btn--open' : ''}`}
+          onClick={() => setDropdownOpen(o => !o)}
+          aria-label="New tab"
+          aria-expanded={dropdownOpen}
+        >
+          <PlusIcon />
+        </button>
+      </div>
+
+      {/* Feature dropdown */}
+      {dropdownOpen && (
+        <div ref={dropdownRef} className="tab-dropdown">
+          {features.length === 0 ? (
+            <p className="tab-dropdown-empty">Features coming soon…</p>
+          ) : (
+            features.map(f => (
+              <button
+                key={f.id}
+                className="tab-dropdown-item"
+                disabled={openFeatureIds.has(f.id)}
+                onClick={() => {
+                  onAddTab(f.label, f.id)
+                  setDropdownOpen(false)
+                }}
+              >
+                {f.label}
+                {openFeatureIds.has(f.id) && (
+                  <span className="tab-dropdown-item-open">Open</span>
+                )}
+              </button>
+            ))
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// ── Tab content panels ────────────────────────────────
+
+function OverviewContent({ p }: { p: Platform }) {
+  return (
+    <div className="overview-content">
       <section className="social-info-section">
         <h2 className="social-info-heading">Business Use</h2>
         <div className="social-info-card">
@@ -61,44 +264,21 @@ export function SocialPage({ platform, onRemove }: SocialPageProps) {
           ))}
         </div>
       </section>
-
-      {/* Remove button — fixed to bottom-right of page */}
-      <button
-        className="social-remove-btn"
-        onClick={() => setConfirming(true)}
-        aria-label={`Remove ${p.name} from sidebar`}
-      >
-        Remove from sidebar
-      </button>
-
-      {/* Confirmation modal */}
-      {confirming && (
-        <div className="confirm-overlay" onClick={() => setConfirming(false)}>
-          <div className="confirm-dialog" onClick={e => e.stopPropagation()}>
-            <div
-              className="confirm-platform-icon"
-              style={{ background: p.bgGradient ?? p.color }}
-            >
-              <PlatformIcon id={p.id} />
-            </div>
-            <h2 className="confirm-title">Remove {p.name}?</h2>
-            <p className="confirm-body">
-              This will remove {p.name} from your sidebar. You can always add it back later.
-            </p>
-            <div className="confirm-actions">
-              <button className="confirm-cancel" onClick={() => setConfirming(false)}>
-                Cancel
-              </button>
-              <button className="confirm-remove" onClick={handleConfirmRemove}>
-                Remove
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   )
 }
+
+function FeatureTabContent({ featureId, features }: { featureId: string; features: Feature[] }) {
+  const feature = features.find(f => f.id === featureId)
+  if (!feature) return (
+    <div className="feature-placeholder">
+      <p className="feature-placeholder-text">Feature not found.</p>
+    </div>
+  )
+  return <feature.Component />
+}
+
+// ── Platform icon ─────────────────────────────────────
 
 function PlatformIcon({ id }: { id: string }) {
   switch (id) {
@@ -129,4 +309,22 @@ function PlatformIcon({ id }: { id: string }) {
     default:
       return null
   }
+}
+
+function PlusIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+      <line x1="12" y1="5" x2="12" y2="19" />
+      <line x1="5" y1="12" x2="19" y2="12" />
+    </svg>
+  )
+}
+
+function CloseIcon() {
+  return (
+    <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+      <line x1="18" y1="6" x2="6" y2="18" />
+      <line x1="6" y1="6" x2="18" y2="18" />
+    </svg>
+  )
 }

@@ -95,7 +95,214 @@
   font-weight: 500;
 }
 
-/* Remove button — fixed to bottom-right of the content area */
+/* ── Tab bar ───────────────────────────────── */
+
+.tab-bar-wrap {
+  position: relative;
+}
+
+.tab-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-bottom: 1px solid var(--color-border);
+  padding-bottom: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.tab-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border: 1px solid transparent;
+  border-bottom: none;
+  border-radius: 8px 8px 0 0;
+  background: transparent;
+  color: var(--color-muted);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  font-family: inherit;
+  transition: background 0.1s, color 0.1s;
+  position: relative;
+  bottom: -1px;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.tab:hover {
+  background: var(--color-surface-2);
+  color: var(--color-text);
+}
+
+.tab--active {
+  background: var(--color-surface);
+  border-color: var(--color-border);
+  color: var(--color-text);
+  font-weight: 600;
+}
+
+.tab--active::after {
+  content: '';
+  position: absolute;
+  bottom: -1px;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--tab-accent, var(--color-accent));
+  border-radius: 2px 2px 0 0;
+}
+
+.tab-label {
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tab-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+  color: var(--color-muted);
+  opacity: 0;
+  transition: opacity 0.1s, background 0.1s;
+  cursor: pointer;
+}
+
+.tab:hover .tab-close,
+.tab--active .tab-close {
+  opacity: 1;
+}
+
+.tab-close:hover {
+  background: var(--color-border-2);
+  color: var(--color-text);
+}
+
+/* New tab "+" button */
+.tab-add-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--color-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.1s, color 0.1s;
+  margin-left: 2px;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.tab-add-btn:hover,
+.tab-add-btn--open {
+  background: var(--color-surface-2);
+  color: var(--color-text);
+}
+
+/* Tab dropdown */
+.tab-dropdown {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  min-width: 220px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  z-index: 300;
+  overflow: hidden;
+  animation: dropdown-in 0.12s ease;
+}
+
+@keyframes dropdown-in {
+  from { opacity: 0; transform: translateY(-4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.tab-dropdown-empty {
+  padding: 16px 16px;
+  font-size: 13px;
+  color: var(--color-muted);
+}
+
+.tab-dropdown-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 11px 16px;
+  border: none;
+  background: transparent;
+  color: var(--color-text);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
+  transition: background 0.1s;
+}
+
+.tab-dropdown-item + .tab-dropdown-item {
+  border-top: 1px solid var(--color-border);
+}
+
+.tab-dropdown-item:hover:not(:disabled) {
+  background: var(--color-surface-2);
+}
+
+.tab-dropdown-item:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.tab-dropdown-item-open {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-accent);
+  background: color-mix(in srgb, var(--color-accent) 12%, transparent);
+  padding: 2px 7px;
+  border-radius: 4px;
+}
+
+/* Tab content area */
+.social-tab-content {
+  margin-top: 4px;
+}
+
+.overview-content {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.feature-placeholder {
+  background: var(--color-surface);
+  border: 1px dashed var(--color-border-2);
+  border-radius: 12px;
+  padding: 48px 24px;
+  text-align: center;
+}
+
+.feature-placeholder-text {
+  font-size: 14px;
+  color: var(--color-muted);
+}
+
+/* ── Remove button — fixed to bottom-right of the content area */
 .social-remove-btn {
   position: fixed;
   bottom: 32px;
