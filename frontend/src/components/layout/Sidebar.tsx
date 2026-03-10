@@ -1,21 +1,27 @@
 import { useState, useEffect, useRef } from 'react'
 import './Sidebar.css'
 import type { User } from '../../hooks/useAuth'
+import { PLATFORMS } from '../../platforms'
+import type { SocialPlatform } from '../../platforms'
 
-export type Page = 'home' | 'profile'
+export type Page = 'home' | 'profile' | SocialPlatform
 
 interface SidebarProps {
   currentPage: Page
   onNavigate: (page: Page) => void
   user: User | null
   onSignIn: () => void
+  pinnedSocials: SocialPlatform[]
+  onAddSocial: (id: SocialPlatform) => void
 }
 
-export function Sidebar({ currentPage, onNavigate, user, onSignIn }: SidebarProps) {
+export function Sidebar({ currentPage, onNavigate, user, onSignIn, pinnedSocials, onAddSocial }: SidebarProps) {
   const [addOpen, setAddOpen] = useState(false)
   const [dropdownTop, setDropdownTop] = useState(0)
   const addBtnRef = useRef<HTMLButtonElement>(null)
   const addDropdownRef = useRef<HTMLDivElement>(null)
+
+  const unpinned = PLATFORMS.filter(p => !pinnedSocials.includes(p.id))
 
   const handleProfileClick = () => {
     if (user) {
@@ -33,7 +39,11 @@ export function Sidebar({ currentPage, onNavigate, user, onSignIn }: SidebarProp
     setAddOpen(o => !o)
   }
 
-  // Close dropdown when clicking outside both the button and the dropdown panel
+  const handleAddPlatform = (id: SocialPlatform) => {
+    onAddSocial(id)
+    setAddOpen(false)
+  }
+
   useEffect(() => {
     if (!addOpen) return
     function handleClick(e: MouseEvent) {
@@ -65,13 +75,32 @@ export function Sidebar({ currentPage, onNavigate, user, onSignIn }: SidebarProp
             onClick={() => onNavigate('home')}
           />
 
+          {/* Pinned social platforms */}
+          {pinnedSocials.map(id => {
+            const platform = PLATFORMS.find(p => p.id === id)!
+            return (
+              <SidebarNavItem
+                key={id}
+                icon={
+                  <span
+                    className="sidebar-platform-dot"
+                    style={{ background: platform.bgGradient ?? platform.color }}
+                  />
+                }
+                label={platform.name}
+                active={currentPage === id}
+                onClick={() => onNavigate(id)}
+              />
+            )
+          })}
+
           {/* Add button */}
           <div className="add-menu-wrap">
             <button
               ref={addBtnRef}
               className={`sidebar-add-btn ${addOpen ? 'open' : ''}`}
               onClick={openAdd}
-              aria-label="Add"
+              aria-label="Add platform"
               aria-expanded={addOpen}
             >
               <PlusIcon />
@@ -89,9 +118,7 @@ export function Sidebar({ currentPage, onNavigate, user, onSignIn }: SidebarProp
           <div className="sidebar-profile-info">
             {user ? (
               <>
-                <span className="sidebar-profile-name">
-                  {user.email.split('@')[0]}
-                </span>
+                <span className="sidebar-profile-name">{user.email.split('@')[0]}</span>
                 <span className="sidebar-profile-email">{user.email}</span>
               </>
             ) : (
@@ -115,11 +142,10 @@ export function Sidebar({ currentPage, onNavigate, user, onSignIn }: SidebarProp
           <span>Home</span>
         </button>
 
-        {/* Mobile add button */}
         <button
           className={`bottom-bar-item bottom-bar-add ${addOpen ? 'active' : ''}`}
           onClick={openAdd}
-          aria-label="Add"
+          aria-label="Add platform"
         >
           <PlusIcon />
           <span>Add</span>
@@ -134,22 +160,53 @@ export function Sidebar({ currentPage, onNavigate, user, onSignIn }: SidebarProp
         </button>
       </nav>
 
-      {/* Dropdown — rendered outside sidebar so it never affects layout */}
+      {/* Desktop dropdown — outside sidebar so it never shifts layout */}
       {addOpen && (
         <div
           ref={addDropdownRef}
           className="add-dropdown"
           style={{ '--add-dropdown-top': `${dropdownTop}px` } as React.CSSProperties}
         >
-          {/* Placeholder items — will be filled in later */}
-          <p className="add-dropdown-empty">More options coming soon…</p>
+          {unpinned.length === 0 ? (
+            <p className="add-dropdown-empty">All platforms added.</p>
+          ) : (
+            unpinned.map(p => (
+              <button
+                key={p.id}
+                className="add-dropdown-item"
+                onClick={() => handleAddPlatform(p.id)}
+              >
+                <span
+                  className="add-dropdown-item-dot"
+                  style={{ background: p.bgGradient ?? p.color }}
+                />
+                {p.name}
+              </button>
+            ))
+          )}
         </div>
       )}
 
-      {/* Mobile sheet — slides up above the bottom bar */}
+      {/* Mobile sheet */}
       {addOpen && (
         <div className="add-dropdown-mobile">
-          <p className="add-dropdown-empty">More options coming soon…</p>
+          {unpinned.length === 0 ? (
+            <p className="add-dropdown-empty">All platforms added.</p>
+          ) : (
+            unpinned.map(p => (
+              <button
+                key={p.id}
+                className="add-dropdown-item"
+                onClick={() => handleAddPlatform(p.id)}
+              >
+                <span
+                  className="add-dropdown-item-dot"
+                  style={{ background: p.bgGradient ?? p.color }}
+                />
+                {p.name}
+              </button>
+            ))
+          )}
         </div>
       )}
     </>
