@@ -179,3 +179,27 @@ When you're ready to deploy:
 - **`.dev.vars` is gitignored** — never commit it. It holds your local secrets.
 - **`GOOGLE_CLIENT_ID`** is safe to be in `wrangler.jsonc` (it's a public identifier). The secret must stay out of the repo.
 - **Every schema change** (new column, new table, etc.) must be run on both local and remote databases separately.
+
+- **Feature Description
+
+## Reddit
+
+Uses PullPush to create a stash of 10,000 posts for a reddit community of your choice.
+- Stores the title of the post, the description and the comments.
+- As new posts get added the older ones get kicked out of the stash of posts, keeping it at 10,000.
+
+(On the main page it tells the user were it is at in the data fetching process for this niche)
+(Main page for reddit in the niche will beused as a hub for tracking progress of operations)
+(Will probaly take about 10 minutes)
+(Gives you the option to increase the DB size but at the cost of taking more time, also lets you know it stacks up asynchronouley)
+
+# PastPainPointTrendAnalyzer
+(Uses the 10,000 post database)
+Allows you to create a search for a specific painpoints
+
+Uses math to create a graph based on the frequency of painpoints mentioned. Then shows you a trendline of how much the want
+for this painpont is moving.
+
+# Top Theme
+Give you the top theme of the day, the week, the month and the year.
+(Start to use the larger db for this)
