@@ -20,6 +20,130 @@
   line-height: 1.5;
 }
 
+.home-subtitle-prompt {
+  color: var(--color-accent);
+  font-weight: 500;
+}
+
+/* ── Niche profile section ──────────────────────────── */
+
+.niche-profile-section {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.niche-profile-heading {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--color-text);
+  letter-spacing: -0.2px;
+  margin: 0;
+}
+
+.niche-profile-subheading {
+  font-size: 13px;
+  color: var(--color-muted);
+  line-height: 1.5;
+  margin: -12px 0 0;
+}
+
+.niche-profile-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.niche-profile-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.niche-field-label {
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: var(--color-muted);
+}
+
+.niche-field-input {
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: 14px;
+  font-family: inherit;
+  outline: none;
+  transition: border-color 0.15s, background 0.15s;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.niche-field-input::placeholder {
+  color: var(--color-muted);
+  opacity: 0.6;
+}
+
+.niche-field-input:focus {
+  border-color: var(--color-accent);
+  background: var(--color-surface-2);
+}
+
+.niche-field-textarea {
+  resize: vertical;
+  min-height: 80px;
+  line-height: 1.5;
+}
+
+/* ── Save button row ───────────────────────────────── */
+
+.niche-profile-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 4px;
+}
+
+.niche-save-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 20px;
+  border-radius: 8px;
+  border: none;
+  background: var(--color-accent);
+  color: #fff;
+  font-size: 14px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: opacity 0.15s, background 0.15s;
+}
+
+.niche-save-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.niche-save-btn:not(:disabled):hover {
+  opacity: 0.88;
+}
+
+.niche-save-btn.saved {
+  background: #48c78e;
+  opacity: 1;
+  cursor: default;
+}
+
+.niche-unsaved-badge {
+  font-size: 12px;
+  color: var(--color-muted);
+  font-style: italic;
+}
+
 @media (max-width: 768px) {
   .home-page {
     max-width: 100%;

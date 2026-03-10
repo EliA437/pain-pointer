@@ -16,6 +16,15 @@ function App() {
   const { token, user, loading, signInWithGoogle, signOut } = useAuth()
   const { theme, toggleTheme } = useTheme()
   const {
+    niches,
+    activeNicheId,
+    activeNicheName,
+    activeNicheProfile,
+    createNiche,
+    switchNiche,
+    renameNiche,
+    deleteNiche,
+    updateNicheProfile,
     pinnedSocials,
     addSocial,
     removeSocial,
@@ -55,7 +64,16 @@ function App() {
     }
     switch (currentPage) {
       case 'home':
-        return <HomePage user={user} onSignIn={signInWithGoogle} />
+        return (
+          <HomePage
+            user={user}
+            onSignIn={signInWithGoogle}
+            activeNicheId={activeNicheId}
+            activeNicheName={activeNicheName}
+            activeNicheProfile={activeNicheProfile}
+            onUpdateNicheProfile={updateNicheProfile}
+          />
+        )
       case 'profile':
         return (
           <ProfilePage
@@ -67,7 +85,16 @@ function App() {
           />
         )
       default:
-        return <HomePage user={user} onSignIn={signInWithGoogle} />
+        return (
+          <HomePage
+            user={user}
+            onSignIn={signInWithGoogle}
+            activeNicheId={activeNicheId}
+            activeNicheName={activeNicheName}
+            activeNicheProfile={activeNicheProfile}
+            onUpdateNicheProfile={updateNicheProfile}
+          />
+        )
     }
   }
 
@@ -80,6 +107,13 @@ function App() {
         onSignIn={signInWithGoogle}
         pinnedSocials={pinnedSocials}
         onAddSocial={addSocial}
+        niches={niches}
+        activeNicheId={activeNicheId}
+        activeNicheName={activeNicheName}
+        onCreateNiche={createNiche}
+        onSwitchNiche={switchNiche}
+        onRenameNiche={renameNiche}
+        onDeleteNiche={deleteNiche}
       />
       <main className="app-content">{renderPage()}</main>
     </>

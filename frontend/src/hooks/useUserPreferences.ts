@@ -3,19 +3,44 @@ import { API_BASE } from '../constants'
 import type { SocialPlatform } from '../platforms'
 import type { Tab } from './usePlatformTabs'
 
-// ── Preferences shape ──────────────────────────────────
+// ── Types ──────────────────────────────────────────────
 
 interface PlatformTabState {
   tabs: Tab[]
   activeTabId: string
 }
 
-interface Preferences {
+interface NicheData {
   pinnedSocials: SocialPlatform[]
   platformTabs: Record<string, PlatformTabState>
 }
 
-const EMPTY: Preferences = { pinnedSocials: [], platformTabs: {} }
+export interface NicheProfile {
+  targetAudience: string
+  location: string
+  notes: string
+}
+
+const EMPTY_PROFILE: NicheProfile = {
+  targetAudience: '',
+  location: '',
+  notes: '',
+}
+
+export interface Niche {
+  id: string
+  name: string
+  profile: NicheProfile
+  data: NicheData
+}
+
+interface Preferences {
+  niches: Niche[]
+  activeNicheId: string | null
+}
+
+const EMPTY_NICHE_DATA: NicheData = { pinnedSocials: [], platformTabs: {} }
+const EMPTY: Preferences = { niches: [], activeNicheId: null }
 
 function makeOverviewTab(): Tab {
   return { id: 'overview', label: 'Overview', featureId: 'overview' }
@@ -27,10 +52,43 @@ function makeDefaultTabState(): PlatformTabState {
 }
 
 function isEmpty(prefs: Preferences): boolean {
-  return prefs.pinnedSocials.length === 0 && Object.keys(prefs.platformTabs).length === 0
+  return prefs.niches.length === 0
 }
 
-// ── JWT decode (payload only, no verification needed on client) ──
+// Migrate old flat format { pinnedSocials, platformTabs } → niche-based format
+function migratePreferences(raw: unknown): Preferences {
+  if (!raw || typeof raw !== 'object') return EMPTY
+  const data = raw as Record<string, unknown>
+
+  // Already new format — ensure every niche has a profile field (backwards compat)
+  if (Array.isArray(data.niches)) {
+    return {
+      niches: (data.niches as Niche[]).map(n => ({
+        ...n,
+        profile: n.profile ?? EMPTY_PROFILE,
+      })),
+      activeNicheId: (data.activeNicheId as string | null) ?? null,
+    }
+  }
+
+  // Old flat format — wrap in a default niche
+  if (Array.isArray(data.pinnedSocials)) {
+    const migrated: Niche = {
+      id: crypto.randomUUID(),
+      name: 'My Niche',
+      profile: EMPTY_PROFILE,
+      data: {
+        pinnedSocials: (data.pinnedSocials as SocialPlatform[]) ?? [],
+        platformTabs: (data.platformTabs as Record<string, PlatformTabState>) ?? {},
+      },
+    }
+    return { niches: [migrated], activeNicheId: migrated.id }
+  }
+
+  return EMPTY
+}
+
+// ── JWT decode ──────────────────────────────────────────
 
 function decodeTokenUserId(token: string): number | null {
   try {
@@ -42,7 +100,7 @@ function decodeTokenUserId(token: string): number | null {
   }
 }
 
-// ── localStorage helpers (keyed by user ID) ────────────
+// ── localStorage helpers ────────────────────────────────
 
 function lsKey(userId: number) {
   return `preferences_${userId}`
@@ -51,7 +109,7 @@ function lsKey(userId: number) {
 function loadLocal(userId: number): Preferences {
   try {
     const raw = localStorage.getItem(lsKey(userId))
-    return raw ? JSON.parse(raw) : EMPTY
+    return raw ? migratePreferences(JSON.parse(raw)) : EMPTY
   } catch {
     return EMPTY
   }
@@ -90,7 +148,6 @@ export function useUserPreferences(token: string | null) {
 
   useEffect(() => {
     if (!token) {
-      // Signed out — clear UI, stop syncing, keep per-user localStorage intact
       setSynced(false)
       setCurrentUserId(null)
       setPrefs(EMPTY)
@@ -104,7 +161,6 @@ export function useUserPreferences(token: string | null) {
     setCurrentUserId(userId)
     setSynced(false)
 
-    // Show this user's cached data instantly while we wait for the backend
     const cached = loadLocal(userId)
     if (!isEmpty(cached)) setPrefs(cached)
 
@@ -114,21 +170,16 @@ export function useUserPreferences(token: string | null) {
       headers: { Authorization: `Bearer ${token}` },
     })
       .then(r => (r.ok ? r.json() : null))
-      .then((data: Preferences | null) => {
+      .then((data: unknown) => {
         if (cancelled) return
 
-        const serverHasData = data && !isEmpty(data)
+        const migrated = migratePreferences(data)
+        const serverHasData = !isEmpty(migrated)
 
         if (serverHasData) {
-          // Backend is source of truth for this user
-          const merged: Preferences = {
-            pinnedSocials: data!.pinnedSocials ?? [],
-            platformTabs: data!.platformTabs ?? {},
-          }
-          setPrefs(merged)
-          saveLocal(userId, merged)
+          setPrefs(migrated)
+          saveLocal(userId, migrated)
         } else {
-          // No backend data — upload whatever local cache this user has
           const local = loadLocal(userId)
           if (!isEmpty(local)) {
             pushToBackend(local, token)
@@ -153,25 +204,92 @@ export function useUserPreferences(token: string | null) {
     if (token && synced) scheduleSave(next, token)
   }
 
-  // ── Pinned socials ──────────────────────────────────────
+  // ── Active niche helpers ─────────────────────────────
+
+  function getActiveNiche(): Niche | null {
+    if (!prefs.activeNicheId) return null
+    return prefs.niches.find(n => n.id === prefs.activeNicheId) ?? null
+  }
+
+  function updateActiveNicheData(updater: (data: NicheData) => NicheData) {
+    const active = getActiveNiche()
+    if (!active) return
+    const updated = { ...active, data: updater(active.data) }
+    commit({ ...prefs, niches: prefs.niches.map(n => n.id === active.id ? updated : n) })
+  }
+
+  // ── Niche operations ────────────────────────────────
+
+  const createNiche = (name: string) => {
+    const trimmed = name.trim()
+    if (!trimmed) return
+    const newNiche: Niche = {
+      id: crypto.randomUUID(),
+      name: trimmed,
+      profile: EMPTY_PROFILE,
+      data: EMPTY_NICHE_DATA,
+    }
+    commit({ niches: [...prefs.niches, newNiche], activeNicheId: newNiche.id })
+  }
+
+  const updateNicheProfile = (id: string, patch: Partial<NicheProfile>) => {
+    commit({
+      ...prefs,
+      niches: prefs.niches.map(n =>
+        n.id === id ? { ...n, profile: { ...n.profile, ...patch } } : n
+      ),
+    })
+  }
+
+  const switchNiche = (id: string) => {
+    if (prefs.niches.some(n => n.id === id)) {
+      commit({ ...prefs, activeNicheId: id })
+    }
+  }
+
+  const renameNiche = (id: string, name: string) => {
+    const trimmed = name.trim()
+    if (!trimmed) return
+    commit({
+      ...prefs,
+      niches: prefs.niches.map(n => n.id === id ? { ...n, name: trimmed } : n),
+    })
+  }
+
+  const deleteNiche = (id: string) => {
+    const remaining = prefs.niches.filter(n => n.id !== id)
+    // If deleting the active niche, switch to the first remaining one (or null)
+    const nextActiveId =
+      prefs.activeNicheId === id
+        ? (remaining[0]?.id ?? null)
+        : prefs.activeNicheId
+    commit({ niches: remaining, activeNicheId: nextActiveId })
+  }
+
+  // ── Pinned socials (niche-scoped) ───────────────────
 
   const addSocial = (id: SocialPlatform) => {
-    if (prefs.pinnedSocials.includes(id)) return
-    commit({ ...prefs, pinnedSocials: [...prefs.pinnedSocials, id] })
+    const active = getActiveNiche()
+    if (!active || active.data.pinnedSocials.includes(id)) return
+    updateActiveNicheData(d => ({ ...d, pinnedSocials: [...d.pinnedSocials, id] }))
   }
 
   const removeSocial = (id: SocialPlatform) => {
-    commit({ ...prefs, pinnedSocials: prefs.pinnedSocials.filter(p => p !== id) })
+    updateActiveNicheData(d => ({ ...d, pinnedSocials: d.pinnedSocials.filter(p => p !== id) }))
   }
 
-  // ── Platform tabs ───────────────────────────────────────
+  // ── Platform tabs (niche-scoped) ────────────────────
 
   function getTabState(platform: string): PlatformTabState {
-    return prefs.platformTabs[platform] ?? makeDefaultTabState()
+    const active = getActiveNiche()
+    return active?.data.platformTabs[platform] ?? makeDefaultTabState()
   }
 
   function updatePlatformTabs(platform: string, next: PlatformTabState) {
-    commit({ ...prefs, platformTabs: { ...prefs.platformTabs, [platform]: next } })
+    updateActiveNicheData(d => ({
+      ...d,
+      platformTabs: { ...d.platformTabs, [platform]: next },
+    }))
   }
 
   const addTab = (platform: string, label: string, featureId: string) => {
@@ -194,11 +312,22 @@ export function useUserPreferences(token: string | null) {
     updatePlatformTabs(platform, { ...current, activeTabId: tabId })
   }
 
+  const activeNiche = token ? getActiveNiche() : null
+
   return {
-    pinnedSocials: token ? prefs.pinnedSocials : [],
+    niches: token ? prefs.niches.map(n => ({ id: n.id, name: n.name })) : [],
+    activeNicheId: token ? prefs.activeNicheId : null,
+    activeNicheName: activeNiche?.name ?? null,
+    activeNicheProfile: activeNiche?.profile ?? null,
+    createNiche,
+    switchNiche,
+    renameNiche,
+    deleteNiche,
+    updateNicheProfile,
+    pinnedSocials: activeNiche ? activeNiche.data.pinnedSocials : [],
     addSocial,
     removeSocial,
-    getTabState: token ? getTabState : () => makeDefaultTabState(),
+    getTabState: activeNiche ? getTabState : () => makeDefaultTabState(),
     addTab,
     closeTab,
     setActiveTab,
