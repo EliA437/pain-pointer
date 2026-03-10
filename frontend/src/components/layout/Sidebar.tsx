@@ -94,19 +94,21 @@ export function Sidebar({ currentPage, onNavigate, user, onSignIn, pinnedSocials
             )
           })}
 
-          {/* Add button */}
-          <div className="add-menu-wrap">
-            <button
-              ref={addBtnRef}
-              className={`sidebar-add-btn ${addOpen ? 'open' : ''}`}
-              onClick={openAdd}
-              aria-label="Add platform"
-              aria-expanded={addOpen}
-            >
-              <PlusIcon />
-              <span>Add</span>
-            </button>
-          </div>
+          {/* Add button — only shown when signed in */}
+          {user && (
+            <div className="add-menu-wrap">
+              <button
+                ref={addBtnRef}
+                className={`sidebar-add-btn ${addOpen ? 'open' : ''}`}
+                onClick={openAdd}
+                aria-label="Add platform"
+                aria-expanded={addOpen}
+              >
+                <PlusIcon />
+                <span>Add</span>
+              </button>
+            </div>
+          )}
         </nav>
 
         <button
@@ -142,14 +144,16 @@ export function Sidebar({ currentPage, onNavigate, user, onSignIn, pinnedSocials
           <span>Home</span>
         </button>
 
-        <button
-          className={`bottom-bar-item bottom-bar-add ${addOpen ? 'active' : ''}`}
-          onClick={openAdd}
-          aria-label="Add platform"
-        >
-          <PlusIcon />
-          <span>Add</span>
-        </button>
+        {user && (
+          <button
+            className={`bottom-bar-item bottom-bar-add ${addOpen ? 'active' : ''}`}
+            onClick={openAdd}
+            aria-label="Add platform"
+          >
+            <PlusIcon />
+            <span>Add</span>
+          </button>
+        )}
 
         <button
           className={`bottom-bar-item ${currentPage === 'profile' ? 'active' : ''}`}

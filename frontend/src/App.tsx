@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useAuth } from './hooks/useAuth'
 import { useTheme } from './hooks/useTheme'
-import { usePlatformTabs } from './hooks/usePlatformTabs'
+import { useUserPreferences } from './hooks/useUserPreferences'
 import { Sidebar } from './components/layout/Sidebar'
 import { HomePage } from './components/pages/HomePage'
 import { ProfilePage } from './components/pages/ProfilePage'
@@ -11,42 +11,19 @@ import type { SocialPlatform } from './platforms'
 import { PLATFORMS } from './platforms'
 import './App.css'
 
-function usePinnedSocials() {
-  const [pinnedSocials, setPinnedSocials] = useState<SocialPlatform[]>(() => {
-    try {
-      const saved = localStorage.getItem('pinnedSocials')
-      return saved ? JSON.parse(saved) : []
-    } catch {
-      return []
-    }
-  })
-
-  const addSocial = (id: SocialPlatform) => {
-    setPinnedSocials(prev => {
-      if (prev.includes(id)) return prev
-      const next = [...prev, id]
-      localStorage.setItem('pinnedSocials', JSON.stringify(next))
-      return next
-    })
-  }
-
-  const removeSocial = (id: SocialPlatform) => {
-    setPinnedSocials(prev => {
-      const next = prev.filter(p => p !== id)
-      localStorage.setItem('pinnedSocials', JSON.stringify(next))
-      return next
-    })
-  }
-
-  return { pinnedSocials, addSocial, removeSocial }
-}
-
 function App() {
   const [currentPage, setCurrentPage] = useState<Page>('home')
-  const { user, loading, signInWithGoogle, signOut } = useAuth()
+  const { token, user, loading, signInWithGoogle, signOut } = useAuth()
   const { theme, toggleTheme } = useTheme()
-  const { pinnedSocials, addSocial, removeSocial } = usePinnedSocials()
-  const { getState, addTab, closeTab, setActiveTab } = usePlatformTabs()
+  const {
+    pinnedSocials,
+    addSocial,
+    removeSocial,
+    getTabState,
+    addTab,
+    closeTab,
+    setActiveTab,
+  } = useUserPreferences(token)
 
   if (loading) {
     return (
@@ -60,7 +37,7 @@ function App() {
 
   const renderPage = () => {
     if (isSocialPage) {
-      const { tabs, activeTabId } = getState(currentPage)
+      const { tabs, activeTabId } = getTabState(currentPage)
       return (
         <SocialPage
           platform={currentPage}

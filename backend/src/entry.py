@@ -68,6 +68,17 @@ def _cors_headers() -> Dict[str, str]:
     return {"Access-Control-Allow-Origin": "*"}
 
 
+def _auth_user(request, jwt_secret: str) -> Optional[Dict[str, Any]]:
+    """Extract and verify the Bearer JWT from a request. Returns payload or None."""
+    try:
+        auth = request.headers.get("Authorization") if hasattr(request, "headers") else None
+    except Exception:
+        auth = None
+    if not auth or not auth.startswith("Bearer "):
+        return None
+    return _verify_token(auth.removeprefix("Bearer ").strip(), jwt_secret)
+
+
 class Default(WorkerEntrypoint):
     async def fetch(self, request):
         url = urlparse(request.url)
@@ -79,8 +90,8 @@ class Default(WorkerEntrypoint):
             return Response(
                 None,
                 headers={
-                    ** _cors_headers(),
-                    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+                    **_cors_headers(),
+                    "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
                     "Access-Control-Allow-Headers": "Content-Type, Authorization",
                 },
             )
@@ -165,6 +176,46 @@ class Default(WorkerEntrypoint):
             payload = {"sub": user_id, "email": email, "exp": int(time.time()) + 60 * 60 * 24 * 7}
             token = _make_token(payload, jwt_secret)
             return Response.redirect(f"{frontend_url}?token={token}", 302)
+
+        # GET /preferences — load saved preferences for the current user
+        if path == "/preferences" and request.method == "GET":
+            payload = _auth_user(request, jwt_secret)
+            if not payload:
+                return Response.json({"error": "unauthorized"}, status=401, headers=_cors_headers())
+            user_id = payload.get("sub")
+            try:
+                row = await self.env.DB.prepare(
+                    "SELECT data FROM user_preferences WHERE user_id = ?"
+                ).bind(user_id).first()
+            except Exception as e:
+                return Response.json({"error": str(e)}, status=500, headers=_cors_headers())
+            data = row.to_py().get("data", "{}") if row else "{}"
+            try:
+                prefs = json.loads(data)
+            except Exception:
+                prefs = {}
+            return Response.json(prefs, headers=_cors_headers())
+
+        # PUT /preferences — save preferences for the current user (full replace)
+        if path == "/preferences" and request.method == "PUT":
+            payload = _auth_user(request, jwt_secret)
+            if not payload:
+                return Response.json({"error": "unauthorized"}, status=401, headers=_cors_headers())
+            user_id = payload.get("sub")
+            try:
+                body = await request.json()
+                data = json.dumps(body.to_py() if hasattr(body, "to_py") else body)
+            except Exception:
+                return Response.json({"error": "invalid JSON body"}, status=400, headers=_cors_headers())
+            try:
+                await self.env.DB.prepare(
+                    "INSERT INTO user_preferences (user_id, data) VALUES (?, ?) "
+                    "ON CONFLICT(user_id) DO UPDATE SET data = excluded.data, "
+                    "updated_at = CURRENT_TIMESTAMP;"
+                ).bind(user_id, data).run()
+            except Exception as e:
+                return Response.json({"error": str(e)}, status=500, headers=_cors_headers())
+            return Response.json({"ok": True}, headers=_cors_headers())
 
         # GET /me — return current user from Bearer token
         if path == "/me" and request.method == "GET":
