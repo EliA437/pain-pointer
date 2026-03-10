@@ -1,39 +1,54 @@
 import { useState } from 'react'
+import { useAuth } from './hooks/useAuth'
+import { useTheme } from './hooks/useTheme'
+import { Sidebar } from './components/layout/Sidebar'
+import { HomePage } from './components/pages/HomePage'
+import { ProfilePage } from './components/pages/ProfilePage'
+import type { Page } from './components/layout/Sidebar'
 import './App.css'
 
 function App() {
-  const [status, setStatus] = useState("Not tested")
+  const [currentPage, setCurrentPage] = useState<Page>('home')
+  const { user, loading, signInWithGoogle, signOut } = useAuth()
+  const { theme, toggleTheme } = useTheme()
 
-  const testDatabase = async () => {
-    setStatus("Testing...")
-    try {
-      // Replace with your local Worker URL (usually http://localhost:8787)
-      const response = await fetch('http://localhost:8787', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          body_part: "Shoulder",
-          intensity: 5,
-          notes: "Testing from React"
-        })
-      })
-      const data = await response.json()
-      setStatus(`Success: ${JSON.stringify(data)}`)
-    } catch (error) {
-      setStatus(`Error: ${error}`)
+  if (loading) {
+    return (
+      <div className="app-loading">
+        <div className="app-loading-spinner" />
+      </div>
+    )
+  }
+
+  const renderPage = () => {
+    switch (currentPage) {
+      case 'home':
+        return <HomePage user={user} onSignIn={signInWithGoogle} />
+      case 'profile':
+        return (
+          <ProfilePage
+            user={user}
+            onSignIn={signInWithGoogle}
+            onSignOut={signOut}
+            theme={theme}
+            onToggleTheme={toggleTheme}
+          />
+        )
+      default:
+        return <HomePage user={user} onSignIn={signInWithGoogle} />
     }
   }
 
   return (
-    <>
-      <h1>PainPointer DB Test</h1>
-      <div className="card">
-        <button onClick={testDatabase}>
-          Click to Test DB Connection
-        </button>
-        <p>Status: {status}</p>
-      </div>
-    </>
+    <div className="app-layout">
+      <Sidebar
+        currentPage={currentPage}
+        onNavigate={setCurrentPage}
+        user={user}
+        onSignIn={signInWithGoogle}
+      />
+      <main className="app-content">{renderPage()}</main>
+    </div>
   )
 }
 

@@ -38,6 +38,10 @@
 	 * https://developers.cloudflare.com/workers/configuration/secrets/
 	 */
 	// "vars": {  "MY_VARIABLE": "production_value" }
+	"vars": {
+		"GOOGLE_CLIENT_ID": "543149075930-sroo2vi4be9jgl30u79blgudnerpdhco.apps.googleusercontent.com",
+		"FRONTEND_URL": "http://localhost:5173"
+	},
 	/**
 	 * Static Assets
 	 * https://developers.cloudflare.com/workers/static-assets/binding/
