@@ -1,6 +1,7 @@
 from workers import Response, WorkerEntrypoint
 import js
 from pyodide.ffi import to_js
+from features import routers as feature_routers
 
 import base64
 import hashlib
@@ -264,4 +265,26 @@ class Default(WorkerEntrypoint):
                 "PainPointer backend. Use POST to test, /auth/google/url for Google sign-in.",
                 headers=_cors_headers(),
             )
+
+        # GET /features/<platform>/<feature-id>
+        # Dispatches to the matching handler in backend/src/features/<platform>/
+        if path.startswith("/features/") and request.method == "GET":
+            payload = _auth_user(request, jwt_secret)
+            if not payload:
+                return Response.json({"error": "unauthorized"}, status=401, headers=_cors_headers())
+            parts = path.removeprefix("/features/").split("/", 1)
+            if len(parts) == 2:
+                platform, feature_slug = parts
+                platform_router = feature_routers.get(platform, {})
+                # feature_id uses dots on the frontend (e.g. "reddit.view-top-theme")
+                feature_id = f"{platform}.{feature_slug}"
+                handler = platform_router.get(feature_id)
+                if handler:
+                    try:
+                        result = await handler(request, self.env)
+                        return Response.json(result, headers=_cors_headers())
+                    except Exception as e:
+                        return Response.json({"error": str(e)}, status=500, headers=_cors_headers())
+            return Response.json({"error": "feature not found"}, status=404, headers=_cors_headers())
+
         return Response.json({"error": "not found"}, status=404, headers=_cors_headers())
