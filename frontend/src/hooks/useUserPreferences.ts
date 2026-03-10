@@ -26,79 +26,89 @@ function makeDefaultTabState(): PlatformTabState {
   return { tabs: [tab], activeTabId: tab.id }
 }
 
-// ── localStorage helpers ────────────────────────────────
+function isEmpty(prefs: Preferences): boolean {
+  return prefs.pinnedSocials.length === 0 && Object.keys(prefs.platformTabs).length === 0
+}
 
-const LS_KEY = 'preferences'
+// ── JWT decode (payload only, no verification needed on client) ──
 
-function loadLocal(): Preferences {
+function decodeTokenUserId(token: string): number | null {
   try {
-    // Also migrate old separate keys from previous implementation
-    const raw = localStorage.getItem(LS_KEY)
-    if (raw) return JSON.parse(raw)
-    const oldPinned = localStorage.getItem('pinnedSocials')
-    const oldTabs = localStorage.getItem('platformTabs')
-    if (oldPinned || oldTabs) {
-      const migrated: Preferences = {
-        pinnedSocials: oldPinned ? JSON.parse(oldPinned) : [],
-        platformTabs: oldTabs ? JSON.parse(oldTabs) : {},
-      }
-      saveLocal(migrated)
-      return migrated
-    }
-    return EMPTY
+    const [, payload] = token.split('.')
+    const decoded = JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/')))
+    return decoded?.sub ?? null
+  } catch {
+    return null
+  }
+}
+
+// ── localStorage helpers (keyed by user ID) ────────────
+
+function lsKey(userId: number) {
+  return `preferences_${userId}`
+}
+
+function loadLocal(userId: number): Preferences {
+  try {
+    const raw = localStorage.getItem(lsKey(userId))
+    return raw ? JSON.parse(raw) : EMPTY
   } catch {
     return EMPTY
   }
 }
 
-function saveLocal(prefs: Preferences) {
+function saveLocal(userId: number, prefs: Preferences) {
   try {
-    localStorage.setItem(LS_KEY, JSON.stringify(prefs))
+    localStorage.setItem(lsKey(userId), JSON.stringify(prefs))
   } catch { /* quota errors */ }
-}
-
-function isEmpty(prefs: Preferences): boolean {
-  return prefs.pinnedSocials.length === 0 && Object.keys(prefs.platformTabs).length === 0
 }
 
 // ── Hook ───────────────────────────────────────────────
 
 export function useUserPreferences(token: string | null) {
-  const [prefs, setPrefs] = useState<Preferences>(loadLocal)
+  const [prefs, setPrefs] = useState<Preferences>(EMPTY)
   const [synced, setSynced] = useState(false)
+  const [currentUserId, setCurrentUserId] = useState<number | null>(null)
 
-  // Keep a ref so async callbacks always see the latest prefs without stale closures
   const prefsRef = useRef(prefs)
   useEffect(() => { prefsRef.current = prefs })
 
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
-  // Immediately push prefs to the backend (no debounce)
   const pushToBackend = useCallback((data: Preferences, t: string) => {
     fetch(`${API_BASE}/preferences`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${t}` },
       body: JSON.stringify(data),
-    }).catch(() => { /* silent — next change will retry */ })
+    }).catch(() => {})
   }, [])
 
-  // Debounced backend save
   const scheduleSave = useCallback((next: Preferences, t: string) => {
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
     saveTimerRef.current = setTimeout(() => pushToBackend(next, t), 800)
   }, [pushToBackend])
 
-  // When token changes: sign-in → fetch from backend; sign-out → stop syncing (keep local data)
   useEffect(() => {
     if (!token) {
-      // Stop syncing but DO NOT wipe local state — data stays until overwritten by backend on next sign-in
+      // Signed out — clear UI, stop syncing, keep per-user localStorage intact
       setSynced(false)
+      setCurrentUserId(null)
+      setPrefs(EMPTY)
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
       return
     }
 
-    let cancelled = false
+    const userId = decodeTokenUserId(token)
+    if (!userId) return
+
+    setCurrentUserId(userId)
     setSynced(false)
+
+    // Show this user's cached data instantly while we wait for the backend
+    const cached = loadLocal(userId)
+    if (!isEmpty(cached)) setPrefs(cached)
+
+    let cancelled = false
 
     fetch(`${API_BASE}/preferences`, {
       headers: { Authorization: `Bearer ${token}` },
@@ -107,20 +117,19 @@ export function useUserPreferences(token: string | null) {
       .then((data: Preferences | null) => {
         if (cancelled) return
 
-        const serverHasData = data && (!isEmpty(data))
+        const serverHasData = data && !isEmpty(data)
 
         if (serverHasData) {
-          // Backend has saved data — use it as the source of truth
+          // Backend is source of truth for this user
           const merged: Preferences = {
             pinnedSocials: data!.pinnedSocials ?? [],
             platformTabs: data!.platformTabs ?? {},
           }
           setPrefs(merged)
-          saveLocal(merged)
+          saveLocal(userId, merged)
         } else {
-          // Backend is empty (first sign-in, or table didn't exist yet).
-          // Keep local state and immediately push it up so it's saved.
-          const local = prefsRef.current
+          // No backend data — upload whatever local cache this user has
+          const local = loadLocal(userId)
           if (!isEmpty(local)) {
             pushToBackend(local, token)
           }
@@ -129,16 +138,17 @@ export function useUserPreferences(token: string | null) {
         setSynced(true)
       })
       .catch(() => {
-        if (!cancelled) setSynced(true)  // network error — work offline
+        if (!cancelled) setSynced(true)
       })
 
     return () => { cancelled = true }
   }, [token, pushToBackend])
 
-  // ── commit: save locally + schedule backend push ───────
+  // ── commit ─────────────────────────────────────────────
 
   function commit(next: Preferences) {
-    saveLocal(next)
+    if (!currentUserId) return
+    saveLocal(currentUserId, next)
     setPrefs(next)
     if (token && synced) scheduleSave(next, token)
   }
@@ -185,8 +195,6 @@ export function useUserPreferences(token: string | null) {
   }
 
   return {
-    // When signed out, show nothing in the UI — but data stays in memory/localStorage
-    // so it's instantly restored when the user signs back in.
     pinnedSocials: token ? prefs.pinnedSocials : [],
     addSocial,
     removeSocial,
