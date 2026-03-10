@@ -1,3 +1,4 @@
+import { useState, useEffect, useRef } from 'react'
 import './Sidebar.css'
 import type { User } from '../../hooks/useAuth'
 
@@ -11,6 +12,11 @@ interface SidebarProps {
 }
 
 export function Sidebar({ currentPage, onNavigate, user, onSignIn }: SidebarProps) {
+  const [addOpen, setAddOpen] = useState(false)
+  const [dropdownTop, setDropdownTop] = useState(0)
+  const addBtnRef = useRef<HTMLButtonElement>(null)
+  const addDropdownRef = useRef<HTMLDivElement>(null)
+
   const handleProfileClick = () => {
     if (user) {
       onNavigate('profile')
@@ -18,6 +24,27 @@ export function Sidebar({ currentPage, onNavigate, user, onSignIn }: SidebarProp
       onSignIn()
     }
   }
+
+  const openAdd = () => {
+    if (addBtnRef.current) {
+      const rect = addBtnRef.current.getBoundingClientRect()
+      setDropdownTop(rect.bottom + 6)
+    }
+    setAddOpen(o => !o)
+  }
+
+  // Close dropdown when clicking outside both the button and the dropdown panel
+  useEffect(() => {
+    if (!addOpen) return
+    function handleClick(e: MouseEvent) {
+      const target = e.target as Node
+      const inBtn = addBtnRef.current?.contains(target)
+      const inPanel = addDropdownRef.current?.contains(target)
+      if (!inBtn && !inPanel) setAddOpen(false)
+    }
+    document.addEventListener('mousedown', handleClick)
+    return () => document.removeEventListener('mousedown', handleClick)
+  }, [addOpen])
 
   return (
     <>
@@ -37,6 +64,20 @@ export function Sidebar({ currentPage, onNavigate, user, onSignIn }: SidebarProp
             active={currentPage === 'home'}
             onClick={() => onNavigate('home')}
           />
+
+          {/* Add button */}
+          <div className="add-menu-wrap">
+            <button
+              ref={addBtnRef}
+              className={`sidebar-add-btn ${addOpen ? 'open' : ''}`}
+              onClick={openAdd}
+              aria-label="Add"
+              aria-expanded={addOpen}
+            >
+              <PlusIcon />
+              <span>Add</span>
+            </button>
+          </div>
         </nav>
 
         <button
@@ -73,6 +114,17 @@ export function Sidebar({ currentPage, onNavigate, user, onSignIn }: SidebarProp
           <HomeIcon />
           <span>Home</span>
         </button>
+
+        {/* Mobile add button */}
+        <button
+          className={`bottom-bar-item bottom-bar-add ${addOpen ? 'active' : ''}`}
+          onClick={openAdd}
+          aria-label="Add"
+        >
+          <PlusIcon />
+          <span>Add</span>
+        </button>
+
         <button
           className={`bottom-bar-item ${currentPage === 'profile' ? 'active' : ''}`}
           onClick={handleProfileClick}
@@ -81,6 +133,25 @@ export function Sidebar({ currentPage, onNavigate, user, onSignIn }: SidebarProp
           <span>Profile</span>
         </button>
       </nav>
+
+      {/* Dropdown — rendered outside sidebar so it never affects layout */}
+      {addOpen && (
+        <div
+          ref={addDropdownRef}
+          className="add-dropdown"
+          style={{ '--add-dropdown-top': `${dropdownTop}px` } as React.CSSProperties}
+        >
+          {/* Placeholder items — will be filled in later */}
+          <p className="add-dropdown-empty">More options coming soon…</p>
+        </div>
+      )}
+
+      {/* Mobile sheet — slides up above the bottom bar */}
+      {addOpen && (
+        <div className="add-dropdown-mobile">
+          <p className="add-dropdown-empty">More options coming soon…</p>
+        </div>
+      )}
     </>
   )
 }
@@ -135,6 +206,15 @@ function CrosshairIcon() {
       <line x1="6" y1="12" x2="2" y2="12" />
       <line x1="12" y1="6" x2="12" y2="2" />
       <line x1="12" y1="22" x2="12" y2="18" />
+    </svg>
+  )
+}
+
+function PlusIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+      <line x1="12" y1="5" x2="12" y2="19" />
+      <line x1="5" y1="12" x2="19" y2="12" />
     </svg>
   )
 }

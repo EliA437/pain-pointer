@@ -1,13 +1,7 @@
-/* ── Overall layout ──────────────────────── */
-
-.app-layout {
-  display: flex;
-  min-height: 100vh;
-}
+/* ── Main content ────────────────────────── */
 
 .app-content {
   margin-left: 240px; /* matches sidebar width */
-  flex: 1;
   padding: 40px 36px;
   min-height: 100vh;
 }

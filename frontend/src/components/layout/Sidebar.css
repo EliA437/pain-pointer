@@ -45,7 +45,7 @@
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 6px;
 }
 
 .sidebar-nav-item {
@@ -78,6 +78,69 @@
 
 .sidebar-nav-item svg {
   flex-shrink: 0;
+}
+
+/* Add button */
+.add-menu-wrap {
+  position: relative;
+}
+
+.sidebar-add-btn {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1.5px dashed var(--color-border-2);
+  background: transparent;
+  color: var(--color-muted);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+  width: 100%;
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+  font-family: inherit;
+}
+
+.sidebar-add-btn:hover,
+.sidebar-add-btn.open {
+  background: var(--color-surface-2);
+  color: var(--color-text);
+  border-color: var(--color-accent);
+  border-style: solid;
+}
+
+/* Dropdown panel — desktop only, fixed so it floats without shifting layout */
+.add-dropdown {
+  position: fixed;
+  top: var(--add-dropdown-top, 120px);
+  left: 10px;
+  width: 220px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  z-index: 300;
+  overflow: hidden;
+  animation: dropdown-in 0.12s ease;
+}
+
+/* Mobile sheet hidden on desktop */
+.add-dropdown-mobile {
+  display: none;
+}
+
+.add-dropdown-empty {
+  padding: 16px 14px;
+  font-size: 13px;
+  color: var(--color-muted);
+  text-align: center;
+}
+
+@keyframes dropdown-in {
+  from { opacity: 0; transform: translateY(-4px); }
+  to   { opacity: 1; transform: translateY(0); }
 }
 
 /* Profile button at bottom */
@@ -199,5 +262,30 @@
   .bottom-bar-item:hover,
   .bottom-bar-item.active {
     color: var(--color-accent);
+  }
+
+  .bottom-bar-add {
+    color: var(--color-accent);
+  }
+
+  /* Hide desktop dropdown on mobile */
+  .add-dropdown {
+    display: none;
+  }
+
+  /* Mobile add sheet — slides up above the bottom bar */
+  .add-dropdown-mobile {
+    display: block;
+    position: fixed;
+    bottom: calc(60px + env(safe-area-inset-bottom, 0px));
+    left: 12px;
+    right: 12px;
+    background: var(--color-surface);
+    border: 1px solid var(--color-border);
+    border-radius: 14px;
+    box-shadow: 0 -4px 24px rgba(0, 0, 0, 0.18);
+    z-index: 200;
+    overflow: hidden;
+    animation: dropdown-in 0.15s ease;
   }
 }

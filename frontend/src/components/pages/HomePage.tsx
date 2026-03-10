@@ -14,7 +14,7 @@ export function HomePage({ user }: HomePageProps) {
         <p className="home-subtitle">
           {user
             ? `Welcome back, ${user.email.split('@')[0]}.`
-            : 'Track and understand your pain patterns.'}
+            : 'Find pain points for your businesses niche.'}
         </p>
       </div>
     </div>

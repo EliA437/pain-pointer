@@ -40,7 +40,7 @@ function App() {
   }
 
   return (
-    <div className="app-layout">
+    <>
       <Sidebar
         currentPage={currentPage}
         onNavigate={setCurrentPage}
@@ -48,7 +48,7 @@ function App() {
         onSignIn={signInWithGoogle}
       />
       <main className="app-content">{renderPage()}</main>
-    </div>
+    </>
   )
 }
 
