@@ -5,6 +5,8 @@ import type { Platform } from '../../platforms'
 import { platformFeatures } from '../../features'
 import type { Feature } from '../../features'
 import type { Tab } from '../../hooks/usePlatformTabs'
+import { RedditOverview } from '../../features/reddit/RedditOverview'
+import { FeatureContext } from '../../features/FeatureContext'
 
 // ── Main component ─────────────────────────────────────
 
@@ -16,6 +18,10 @@ interface SocialPageProps {
   onCloseTab: (tabId: string) => void
   onSetActiveTab: (tabId: string) => void
   onRemove: () => void
+  token: string | null
+  nicheId: string | null
+  platformConfig: unknown
+  onUpdatePlatformConfig: (cfg: unknown) => void
 }
 
 export function SocialPage({
@@ -26,6 +32,10 @@ export function SocialPage({
   onCloseTab,
   onSetActiveTab,
   onRemove,
+  token,
+  nicheId,
+  platformConfig,
+  onUpdatePlatformConfig,
 }: SocialPageProps) {
   const [confirmingRemove, setConfirmingRemove] = useState(false)
   const [closingTabId, setClosingTabId] = useState<string | null>(null)
@@ -67,13 +77,24 @@ export function SocialPage({
       />
 
       {/* Tab content */}
-      <div className="social-tab-content">
-        {activeTab.featureId === 'overview' ? (
-          <OverviewContent p={p} />
-        ) : (
-          <FeatureTabContent featureId={activeTab.featureId} features={features} />
-        )}
-      </div>
+      <FeatureContext.Provider value={{ token, nicheId }}>
+        <div className="social-tab-content">
+          {activeTab.featureId === 'overview' ? (
+            platform === 'reddit' ? (
+              <RedditOverview
+                token={token}
+                nicheId={nicheId}
+                config={platformConfig as { subreddits: string[] } | null}
+                onUpdateConfig={cfg => onUpdatePlatformConfig(cfg)}
+              />
+            ) : (
+              <OverviewContent p={p} />
+            )
+          ) : (
+            <FeatureTabContent featureId={activeTab.featureId} features={features} />
+          )}
+        </div>
+      </FeatureContext.Provider>
 
       {/* Remove from sidebar button */}
       <button

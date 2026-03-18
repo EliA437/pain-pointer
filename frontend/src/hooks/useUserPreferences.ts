@@ -13,6 +13,7 @@ interface PlatformTabState {
 interface NicheData {
   pinnedSocials: SocialPlatform[]
   platformTabs: Record<string, PlatformTabState>
+  platformConfig: Record<string, unknown>
 }
 
 export interface NicheProfile {
@@ -39,7 +40,7 @@ interface Preferences {
   activeNicheId: string | null
 }
 
-const EMPTY_NICHE_DATA: NicheData = { pinnedSocials: [], platformTabs: {} }
+const EMPTY_NICHE_DATA: NicheData = { pinnedSocials: [], platformTabs: {}, platformConfig: {} }
 const EMPTY: Preferences = { niches: [], activeNicheId: null }
 
 function makeOverviewTab(): Tab {
@@ -60,12 +61,16 @@ function migratePreferences(raw: unknown): Preferences {
   if (!raw || typeof raw !== 'object') return EMPTY
   const data = raw as Record<string, unknown>
 
-  // Already new format — ensure every niche has a profile field (backwards compat)
+  // Already new format — ensure every niche has all required fields (backwards compat)
   if (Array.isArray(data.niches)) {
     return {
       niches: (data.niches as Niche[]).map(n => ({
         ...n,
         profile: n.profile ?? EMPTY_PROFILE,
+        data: {
+          ...n.data,
+          platformConfig: n.data?.platformConfig ?? {},
+        },
       })),
       activeNicheId: (data.activeNicheId as string | null) ?? null,
     }
@@ -312,6 +317,20 @@ export function useUserPreferences(token: string | null) {
     updatePlatformTabs(platform, { ...current, activeTabId: tabId })
   }
 
+  // ── Platform config (niche-scoped, per platform) ────
+
+  const getActivePlatformConfig = (platform: string): unknown => {
+    const active = getActiveNiche()
+    return active?.data.platformConfig?.[platform] ?? null
+  }
+
+  const updateActivePlatformConfig = (platform: string, config: unknown) => {
+    updateActiveNicheData(d => ({
+      ...d,
+      platformConfig: { ...d.platformConfig, [platform]: config },
+    }))
+  }
+
   const activeNiche = token ? getActiveNiche() : null
 
   return {
@@ -331,5 +350,7 @@ export function useUserPreferences(token: string | null) {
     addTab,
     closeTab,
     setActiveTab,
+    getActivePlatformConfig,
+    updateActivePlatformConfig,
   }
 }

@@ -32,6 +32,8 @@ function App() {
     addTab,
     closeTab,
     setActiveTab,
+    getActivePlatformConfig,
+    updateActivePlatformConfig,
   } = useUserPreferences(token)
 
   if (loading) {
@@ -59,6 +61,10 @@ function App() {
             removeSocial(currentPage as SocialPlatform)
             setCurrentPage('home')
           }}
+          token={token}
+          nicheId={activeNicheId}
+          platformConfig={getActivePlatformConfig(currentPage)}
+          onUpdatePlatformConfig={(cfg) => updateActivePlatformConfig(currentPage, cfg)}
         />
       )
     }

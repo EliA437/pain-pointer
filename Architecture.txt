@@ -1,0 +1,10 @@
+reddit_scraper.py (runs on YOUR machine)
+    │
+    ├── pulls data from Reddit API (via PRAW)
+    ├── analyzes it (top pain-point themes)
+    └── POSTs results → your backend  POST /admin/ingest-reddit
+                                           │
+                                           └── stores in D1 → reddit_trends table
+                                                                    │
+                                               Worker reads it ←────┘
+                                               when frontend calls GET /features/reddit/view-last-months-trends

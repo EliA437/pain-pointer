@@ -1,0 +1,24 @@
+# Dependencies
+node_modules/
+.venv/
+
+# Environment / secrets
+.env
+.env.local
+backend/.dev.vars
+**/.dev.vars
+
+# Build output
+frontend/dist/
+frontend/.vite/
+
+# Wrangler
+.wrangler/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# macOS
+.DS_Store

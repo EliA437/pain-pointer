@@ -152,7 +152,7 @@ def push_to_backend(subreddit: str, days: int, result: dict) -> None:
     admin_secret = os.getenv("ADMIN_SECRET", "")
 
     if not admin_secret:
-        print("  ⚠️  ADMIN_SECRET not set in .env — skipping push.")
+        print("ADMIN_SECRET not set in .env — skipping push.")
         return
 
     payload = {
@@ -171,9 +171,9 @@ def push_to_backend(subreddit: str, days: int, result: dict) -> None:
     )
 
     if resp.ok:
-        print(f"  ✅  Stored. Response: {resp.json()}")
+        print(f"  Stored. Response: {resp.json()}")
     else:
-        print(f"  ❌  Backend error {resp.status_code}: {resp.text}")
+        print(f"  Backend error {resp.status_code}: {resp.text}")
 
 
 def save_to_file(subreddit: str, result: dict) -> str:
@@ -194,7 +194,7 @@ def main():
     parser.add_argument("--push",  action="store_true",   help="Push results to local backend")
     args = parser.parse_args()
 
-    print(f"\n🔍  Scraping r/{args.subreddit} (last {args.days} days, up to {args.size} posts)\n")
+    print(f"\nScraping r/{args.subreddit} (last {args.days} days, up to {args.size} posts)\n")
 
     posts = fetch_submissions(args.subreddit, days=args.days, size=args.size)
 
@@ -202,7 +202,7 @@ def main():
         print("No posts returned. Check the subreddit name.")
         return
 
-    print("\n📊  Analyzing pain points…")
+    print("\nAnalyzing pain points…")
     result = analyze(posts)
 
     print(f"\n  Total posts analyzed : {result['total_posts_analyzed']}")
@@ -212,11 +212,11 @@ def main():
         print(f"    • {cat}: {info['count']} posts")
 
     if args.push:
-        print("\n📤  Pushing to backend…")
+        print("\nPushing to backend…")
         push_to_backend(args.subreddit, args.days, result)
     else:
         filename = save_to_file(args.subreddit, result)
-        print(f"\n💾  Saved to {filename}")
+        print(f"\nSaved to {filename}")
         print("    (Run with --push to send to your backend instead.)\n")
 
 

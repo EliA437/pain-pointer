@@ -7,6 +7,7 @@ import base64
 import hashlib
 import hmac
 import json
+import math
 import secrets
 import time
 from typing import Any, Dict, Optional
@@ -325,11 +326,35 @@ class Default(WorkerEntrypoint):
                     permalink    = post.get("permalink") or ""
                     post_url     = f"https://reddit.com{permalink}" if permalink else ""
 
+                    # Fetch top 3 comments for this post from PullPush
+                    top_comments_json = "[]"
+                    try:
+                        comments_url = (
+                            f"https://api.pullpush.io/reddit/search/comment/"
+                            f"?link_id=t3_{post_id}&size=3&sort_type=score&sort=desc"
+                        )
+                        c_resp = await _fetch(comments_url, headers={"User-Agent": "PainPointer/1.0"})
+                        if int(c_resp.status) == 200:
+                            c_json = await c_resp.json()
+                            c_data = c_json.to_py() if hasattr(c_json, "to_py") else {}
+                            raw_comments = c_data.get("data", []) or []
+                            top_comments = [
+                                {
+                                    "author": str(c.get("author") or ""),
+                                    "body":   (c.get("body") or "")[:1000],
+                                    "score":  int(c.get("score") or 0),
+                                }
+                                for c in raw_comments[:3]
+                            ]
+                            top_comments_json = json.dumps(top_comments)
+                    except Exception:
+                        pass
+
                     result = await self.env.DB.prepare(
                         "INSERT OR IGNORE INTO reddit_posts "
-                        "(user_id, niche_id, subreddit, post_id, title, selftext, score, num_comments, created_utc, url) "
-                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-                    ).bind(user_id, niche_id, subreddit, post_id, title, selftext, score, num_comments, created_utc, post_url).run()
+                        "(user_id, niche_id, subreddit, post_id, title, selftext, score, num_comments, created_utc, url, top_comments) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                    ).bind(user_id, niche_id, subreddit, post_id, title, selftext, score, num_comments, created_utc, post_url, top_comments_json).run()
 
                     changes = getattr(result, "changes", None) or getattr(result, "rowsAffected", 0)
                     if changes and int(changes) > 0:
@@ -417,6 +442,397 @@ class Default(WorkerEntrypoint):
                 total = int(getattr(count_row, "cnt", 0) or 0)
 
                 return Response.json({"count": total, "target": 10000}, headers=_cors_headers())
+            except Exception as e:
+                return Response.json({"error": str(e)}, status=500, headers=_cors_headers())
+
+        # POST /features/reddit/analyze-pain-points-batch
+        # Body: { niche_id, batch (0-indexed), reset? }
+        # Sends one batch of 200 posts to OpenAI and merges results into D1.
+        if path == "/features/reddit/analyze-pain-points-batch" and request.method == "POST":
+            payload = _auth_user(request, jwt_secret)
+            if not payload:
+                return Response.json({"error": "unauthorized"}, status=401, headers=_cors_headers())
+
+            openai_key = getattr(self.env, "OPENAI_API_KEY", "")
+            if not openai_key:
+                return Response.json({"error": "OPENAI_API_KEY not configured"}, status=500, headers=_cors_headers())
+
+            try:
+                body = await request.json()
+                body_py = body.to_py() if hasattr(body, "to_py") else body
+                niche_id  = str(body_py.get("niche_id", ""))
+                batch_num = int(body_py.get("batch", 0))
+                do_reset  = bool(body_py.get("reset", False))
+                user_id   = payload.get("sub")
+
+                if not niche_id:
+                    return Response.json({"error": "niche_id required"}, status=400, headers=_cors_headers())
+
+                BATCH_SIZE = 100
+
+                count_row = await self.env.DB.prepare(
+                    "SELECT COUNT(*) as cnt FROM reddit_posts WHERE user_id = ? AND niche_id = ?"
+                ).bind(user_id, niche_id).first()
+                total_posts = int(getattr(count_row, "cnt", 0) or 0)
+
+                if total_posts == 0:
+                    return Response.json({"error": "No posts found. Collect Reddit posts first."}, status=400, headers=_cors_headers())
+
+                total_batches = math.ceil(total_posts / BATCH_SIZE)
+
+                if do_reset and batch_num == 0:
+                    await self.env.DB.prepare(
+                        "DELETE FROM reddit_pain_analyses WHERE user_id = ? AND niche_id = ?"
+                    ).bind(user_id, niche_id).run()
+
+                await self.env.DB.prepare(
+                    "INSERT OR IGNORE INTO reddit_pain_analyses "
+                    "(user_id, niche_id, total_posts, analyzed_posts, results, status) "
+                    "VALUES (?, ?, ?, 0, '[]', 'running')"
+                ).bind(user_id, niche_id, total_posts).run()
+
+                offset = batch_num * BATCH_SIZE
+                rows = await self.env.DB.prepare(
+                    "SELECT title FROM reddit_posts "
+                    "WHERE user_id = ? AND niche_id = ? "
+                    "ORDER BY score DESC LIMIT ? OFFSET ?"
+                ).bind(user_id, niche_id, BATCH_SIZE, offset).all()
+
+                posts = []
+                for row in (rows.results if hasattr(rows, "results") else []):
+                    title = (getattr(row, "title", "") or "").strip()
+                    if title:
+                        posts.append(title)
+
+                if not posts:
+                    await self.env.DB.prepare(
+                        "UPDATE reddit_pain_analyses SET status = 'complete', updated_at = CURRENT_TIMESTAMP "
+                        "WHERE user_id = ? AND niche_id = ?"
+                    ).bind(user_id, niche_id).run()
+                    return Response.json({"done": True, "batch": batch_num, "total_batches": total_batches,
+                                          "analyzed_posts": total_posts, "total_posts": total_posts},
+                                         headers=_cors_headers())
+
+                post_lines = "\n".join(f"{i+1}. {t}" for i, t in enumerate(posts))
+
+                prompt = (
+                    f"Analyze these {len(posts)} Reddit post titles and identify distinct pain points. Group similar problems together.\n\n"
+                    f'Return a JSON object with a single key "pain_points" whose value is an array. Each element must have exactly:\n'
+                    f'- "pain_point": string, max 6 words\n'
+                    f'- "severity": integer 1-10\n'
+                    f'- "count": integer, how many titles involve this pain point\n'
+                    f'- "category": one of: Frustration, How-To Request, Broken/Not Working, Feature Request, Complaint, Cost/Value, Other\n'
+                    f'- "example_title": one representative title from the list\n\n'
+                    f"Titles:\n{post_lines}"
+                )
+
+                oai_payload = {
+                    "model": "gpt-4o-mini",
+                    "messages": [
+                        {"role": "system", "content": "You analyze Reddit post titles for pain points. Always respond with valid JSON."},
+                        {"role": "user",   "content": prompt},
+                    ],
+                    "response_format": {"type": "json_object"},
+                    "temperature": 0.2,
+                    "max_tokens": 2000,
+                }
+
+                oai_resp = await _fetch(
+                    "https://api.openai.com/v1/chat/completions",
+                    method="POST",
+                    headers={
+                        "Content-Type":  "application/json",
+                        "Authorization": f"Bearer {openai_key}",
+                    },
+                    body=json.dumps(oai_payload),
+                )
+
+                if int(oai_resp.status) != 200:
+                    err_text = await oai_resp.text()
+                    return Response.json({"error": f"OpenAI error {int(oai_resp.status)}: {err_text[:300]}"}, status=502, headers=_cors_headers())
+
+                oai_json = await oai_resp.json()
+                oai_data = oai_json.to_py() if hasattr(oai_json, "to_py") else {}
+
+                content = ""
+                try:
+                    content = oai_data["choices"][0]["message"]["content"].strip()
+                    parsed = json.loads(content)
+                    # Unwrap {"pain_points": [...]} envelope
+                    if isinstance(parsed, dict):
+                        new_points = parsed.get("pain_points") or []
+                    elif isinstance(parsed, list):
+                        new_points = parsed
+                    else:
+                        new_points = []
+                except Exception as e:
+                    return Response.json({"error": f"Failed to parse AI response: {str(e)}", "raw": content[:300]}, status=500, headers=_cors_headers())
+
+                analysis_row = await self.env.DB.prepare(
+                    "SELECT results, analyzed_posts FROM reddit_pain_analyses WHERE user_id = ? AND niche_id = ?"
+                ).bind(user_id, niche_id).first()
+
+                existing_results = []
+                existing_analyzed = 0
+                if analysis_row:
+                    try:
+                        row_py = analysis_row.to_py() if hasattr(analysis_row, "to_py") else {}
+                        existing_results = json.loads(row_py.get("results") or "[]")
+                        existing_analyzed = int(row_py.get("analyzed_posts") or 0)
+                    except Exception:
+                        existing_results = []
+
+                merged = {p["pain_point"].lower(): dict(p) for p in existing_results if isinstance(p, dict)}
+                for np in new_points:
+                    if not isinstance(np, dict) or not np.get("pain_point"):
+                        continue
+                    key = str(np["pain_point"]).lower()
+                    if key in merged:
+                        ep = merged[key]
+                        total_c = ep["count"] + int(np.get("count") or 1)
+                        avg_sev = round(
+                            (ep["severity"] * ep["count"] + float(np.get("severity") or 5) * int(np.get("count") or 1)) / total_c, 1
+                        )
+                        merged[key] = {**ep, "count": total_c, "severity": avg_sev}
+                    else:
+                        merged[key] = {
+                            "pain_point":    str(np.get("pain_point", "")),
+                            "severity":      float(np.get("severity") or 5),
+                            "count":         int(np.get("count") or 1),
+                            "category":      str(np.get("category") or "Other"),
+                            "example_title": str(np.get("example_title") or ""),
+                        }
+
+                sorted_results = sorted(merged.values(), key=lambda x: x["count"] * x["severity"], reverse=True)
+                new_analyzed = existing_analyzed + len(posts)
+                done = batch_num >= total_batches - 1
+                new_status = "complete" if done else "running"
+
+                await self.env.DB.prepare(
+                    "UPDATE reddit_pain_analyses "
+                    "SET results = ?, analyzed_posts = ?, status = ?, total_posts = ?, updated_at = CURRENT_TIMESTAMP "
+                    "WHERE user_id = ? AND niche_id = ?"
+                ).bind(json.dumps(sorted_results), new_analyzed, new_status, total_posts, user_id, niche_id).run()
+
+                return Response.json({
+                    "done":            done,
+                    "batch":           batch_num,
+                    "total_batches":   total_batches,
+                    "analyzed_posts":  new_analyzed,
+                    "total_posts":     total_posts,
+                    "pain_points_found": len(sorted_results),
+                }, headers=_cors_headers())
+
+            except Exception as e:
+                return Response.json({"error": str(e)}, status=500, headers=_cors_headers())
+
+        # GET /features/reddit/pain-analysis?niche_id=X
+        # Returns the current saved pain point analysis for this user + niche.
+        if path == "/features/reddit/pain-analysis" and request.method == "GET":
+            payload = _auth_user(request, jwt_secret)
+            if not payload:
+                return Response.json({"error": "unauthorized"}, status=401, headers=_cors_headers())
+            try:
+                qs       = dict(parse_qs(urlparse(request.url).query))
+                niche_id = (qs.get("niche_id") or [""])[0]
+                user_id  = payload.get("sub")
+
+                row = await self.env.DB.prepare(
+                    "SELECT status, total_posts, analyzed_posts, results FROM reddit_pain_analyses "
+                    "WHERE user_id = ? AND niche_id = ?"
+                ).bind(user_id, niche_id).first()
+
+                if not row:
+                    return Response.json({"status": "none", "results": [], "analyzed_posts": 0, "total_posts": 0}, headers=_cors_headers())
+
+                row_py = row.to_py() if hasattr(row, "to_py") else {}
+                try:
+                    results = json.loads(row_py.get("results") or "[]")
+                except Exception:
+                    results = []
+
+                return Response.json({
+                    "status":         row_py.get("status", "none"),
+                    "total_posts":    row_py.get("total_posts", 0),
+                    "analyzed_posts": row_py.get("analyzed_posts", 0),
+                    "results":        results,
+                }, headers=_cors_headers())
+            except Exception as e:
+                return Response.json({"error": str(e)}, status=500, headers=_cors_headers())
+
+        # POST /features/reddit/pain-analysis-chart
+        # Body: { niche_id, chart_type: "impact_bar" | "scatter" | "category_bar" | "severity_dist" }
+        # Uses matplotlib (Pyodide) to generate a PNG chart and return it as base64.
+        if path == "/features/reddit/pain-analysis-chart" and request.method == "POST":
+            payload = _auth_user(request, jwt_secret)
+            if not payload:
+                return Response.json({"error": "unauthorized"}, status=401, headers=_cors_headers())
+            try:
+                body = await request.json()
+                body_py = body.to_py() if hasattr(body, "to_py") else body
+                niche_id   = str(body_py.get("niche_id", ""))
+                chart_type = str(body_py.get("chart_type", "impact_bar"))
+                user_id    = payload.get("sub")
+
+                row = await self.env.DB.prepare(
+                    "SELECT results FROM reddit_pain_analyses WHERE user_id = ? AND niche_id = ?"
+                ).bind(user_id, niche_id).first()
+                if not row:
+                    return Response.json({"error": "No analysis found. Run analysis first."}, status=404, headers=_cors_headers())
+
+                row_py = row.to_py() if hasattr(row, "to_py") else {}
+                try:
+                    data = json.loads(row_py.get("results") or "[]")
+                except Exception:
+                    data = []
+
+                if not data:
+                    return Response.json({"error": "No pain points in analysis."}, status=400, headers=_cors_headers())
+
+                import matplotlib
+                matplotlib.use("Agg")
+                import matplotlib.pyplot as plt
+                import io, base64
+                from collections import defaultdict
+
+                # ── Palette ──────────────────────────────────────
+                BG     = "#ffffff"
+                GRID   = "#eeeeee"
+                TEXT   = "#1a1a2e"
+                MUTED  = "#888888"
+                C_GREEN  = "#48c78e"
+                C_YELLOW = "#f0c060"
+                C_ORANGE = "#ff7f50"
+                C_RED    = "#e05b5b"
+                ACCENT   = "#ff4500"
+
+                def sev_color(s):
+                    if s <= 3: return C_GREEN
+                    if s <= 6: return C_YELLOW
+                    if s <= 8: return C_ORANGE
+                    return C_RED
+
+                def base_style(fig, ax):
+                    fig.patch.set_facecolor(BG)
+                    ax.set_facecolor(BG)
+                    ax.tick_params(colors=TEXT, labelsize=9)
+                    for spine in ax.spines.values():
+                        spine.set_edgecolor(GRID)
+                    ax.set_axisbelow(True)
+
+                # ── Chart 1: Impact Bar ───────────────────────────
+                if chart_type == "impact_bar":
+                    top    = data[:15]
+                    names  = [p["pain_point"].title()[:30] for p in top]
+                    scores = [p["count"] * p["severity"] for p in top]
+                    colors = [sev_color(p["severity"]) for p in top]
+
+                    fig, ax = plt.subplots(figsize=(9, max(5, len(top) * 0.45)))
+                    base_style(fig, ax)
+                    bars = ax.barh(range(len(names)), scores, color=colors, height=0.6, zorder=2)
+                    ax.set_yticks(range(len(names)))
+                    ax.set_yticklabels(names, fontsize=9, color=TEXT)
+                    ax.invert_yaxis()
+                    ax.set_xlabel("Impact Score  (posts × severity)", fontsize=9, color=MUTED)
+                    ax.set_title("Top Pain Points by Impact", fontsize=13, fontweight="bold", color=TEXT, pad=14)
+                    ax.xaxis.grid(True, color=GRID, linewidth=0.8)
+                    ax.xaxis.set_tick_params(labelcolor=TEXT)
+                    max_s = max(scores) if scores else 1
+                    for bar, score in zip(bars, scores):
+                        ax.text(bar.get_width() + max_s * 0.01, bar.get_y() + bar.get_height() / 2,
+                                f"{score:.0f}", va="center", fontsize=8, color=TEXT)
+                    plt.tight_layout()
+
+                # ── Chart 2: Frequency vs Severity Scatter ────────
+                elif chart_type == "scatter":
+                    counts = [p["count"]    for p in data]
+                    sevs   = [p["severity"] for p in data]
+                    colors = [sev_color(s)  for s in sevs]
+                    sizes  = [max(c * 10, 40) for c in counts]
+
+                    fig, ax = plt.subplots(figsize=(9, 6))
+                    base_style(fig, ax)
+                    ax.scatter(counts, sevs, s=sizes, c=colors, alpha=0.78,
+                               edgecolors="white", linewidths=0.6, zorder=2)
+                    ax.grid(True, color=GRID, linewidth=0.8)
+                    # label the top-10 by impact
+                    for p in sorted(data, key=lambda x: x["count"] * x["severity"], reverse=True)[:10]:
+                        ax.annotate(p["pain_point"].title()[:22], (p["count"], p["severity"]),
+                                    fontsize=7, color=TEXT, xytext=(5, 5), textcoords="offset points")
+                    ax.set_xlabel("Frequency (number of posts)", fontsize=9, color=MUTED)
+                    ax.set_ylabel("Severity (1–10)", fontsize=9, color=MUTED)
+                    ax.set_title("Frequency vs Severity", fontsize=13, fontweight="bold", color=TEXT, pad=14)
+                    ax.set_ylim(0, 11)
+                    ax.yaxis.set_tick_params(labelcolor=TEXT)
+                    ax.xaxis.set_tick_params(labelcolor=TEXT)
+                    plt.tight_layout()
+
+                # ── Chart 3: By Category ──────────────────────────
+                elif chart_type == "category_bar":
+                    cat_counts = defaultdict(int)
+                    cat_sev    = defaultdict(float)
+                    cat_n      = defaultdict(int)
+                    for p in data:
+                        c = p.get("category", "Other")
+                        cat_counts[c] += p["count"]
+                        cat_sev[c]    += p["severity"] * p["count"]
+                        cat_n[c]      += p["count"]
+
+                    cats     = sorted(cat_counts, key=lambda c: cat_counts[c], reverse=True)
+                    posts    = [cat_counts[c] for c in cats]
+                    avg_sevs = [round(cat_sev[c] / cat_n[c], 1) if cat_n[c] else 0 for c in cats]
+                    colors   = [sev_color(s) for s in avg_sevs]
+
+                    fig, ax = plt.subplots(figsize=(9, 5))
+                    base_style(fig, ax)
+                    bars = ax.bar(range(len(cats)), posts, color=colors, width=0.55, zorder=2)
+                    ax.set_xticks(range(len(cats)))
+                    ax.set_xticklabels(cats, rotation=28, ha="right", fontsize=9, color=TEXT)
+                    ax.set_ylabel("Total Post Mentions", fontsize=9, color=MUTED)
+                    ax.set_title("Pain Points by Category", fontsize=13, fontweight="bold", color=TEXT, pad=14)
+                    ax.yaxis.grid(True, color=GRID, linewidth=0.8)
+                    ax.yaxis.set_tick_params(labelcolor=TEXT)
+                    max_p = max(posts) if posts else 1
+                    for bar, sev in zip(bars, avg_sevs):
+                        ax.text(bar.get_x() + bar.get_width() / 2, bar.get_height() + max_p * 0.01,
+                                f"sev {sev}", ha="center", fontsize=7.5, color=TEXT)
+                    plt.tight_layout()
+
+                # ── Chart 4: Severity Distribution ────────────────
+                elif chart_type == "severity_dist":
+                    from collections import Counter
+                    sev_counts = Counter(int(round(p["severity"])) for p in data)
+                    xs = list(range(1, 11))
+                    ys = [sev_counts.get(x, 0) for x in xs]
+                    bar_colors = [sev_color(x) for x in xs]
+
+                    fig, ax = plt.subplots(figsize=(9, 5))
+                    base_style(fig, ax)
+                    ax.bar(xs, ys, color=bar_colors, width=0.6, zorder=2)
+                    ax.set_xticks(xs)
+                    ax.set_xlabel("Severity Score", fontsize=9, color=MUTED)
+                    ax.set_ylabel("Number of Pain Points", fontsize=9, color=MUTED)
+                    ax.set_title("Severity Distribution", fontsize=13, fontweight="bold", color=TEXT, pad=14)
+                    ax.yaxis.grid(True, color=GRID, linewidth=0.8)
+                    ax.xaxis.set_tick_params(labelcolor=TEXT)
+                    ax.yaxis.set_tick_params(labelcolor=TEXT)
+                    for x, y in zip(xs, ys):
+                        if y:
+                            ax.text(x, y + max(ys) * 0.01, str(y), ha="center", fontsize=8, color=TEXT)
+                    plt.tight_layout()
+
+                else:
+                    return Response.json({"error": f"Unknown chart_type: {chart_type}"}, status=400, headers=_cors_headers())
+
+                buf = io.BytesIO()
+                plt.savefig(buf, format="png", dpi=140, bbox_inches="tight", facecolor=BG)
+                plt.close(fig)
+                buf.seek(0)
+                img_b64 = base64.b64encode(buf.read()).decode("utf-8")
+                buf.close()
+
+                return Response.json({"image": f"data:image/png;base64,{img_b64}"}, headers=_cors_headers())
+
             except Exception as e:
                 return Response.json({"error": str(e)}, status=500, headers=_cors_headers())
 
