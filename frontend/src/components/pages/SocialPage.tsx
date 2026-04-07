@@ -50,20 +50,6 @@ export function SocialPage({
 
   return (
     <div className="social-page">
-      {/* Header */}
-      <div className="social-header">
-        <div
-          className="social-platform-icon"
-          style={{ background: p.bgGradient ?? p.color }}
-        >
-          <PlatformIcon id={p.id} />
-        </div>
-        <div>
-          <h1 className="social-title">{p.name}</h1>
-          <p className="social-subtitle">Your {p.name} research workspace.</p>
-        </div>
-      </div>
-
       {/* Tab bar */}
       <TabBar
         tabs={tabs}

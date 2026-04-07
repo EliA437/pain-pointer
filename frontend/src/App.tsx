@@ -117,7 +117,7 @@ function App() {
         activeNicheId={activeNicheId}
         activeNicheName={activeNicheName}
         onCreateNiche={createNiche}
-        onSwitchNiche={switchNiche}
+        onSwitchNiche={(id) => { switchNiche(id); setCurrentPage('home') }}
         onRenameNiche={renameNiche}
         onDeleteNiche={deleteNiche}
       />
