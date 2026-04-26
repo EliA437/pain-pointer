@@ -17,7 +17,6 @@ interface SocialPageProps {
   onAddTab: (label: string, featureId: string) => void
   onCloseTab: (tabId: string) => void
   onSetActiveTab: (tabId: string) => void
-  onRemove: () => void
   token: string | null
   nicheId: string | null
   platformConfig: unknown
@@ -31,13 +30,11 @@ export function SocialPage({
   onAddTab,
   onCloseTab,
   onSetActiveTab,
-  onRemove,
   token,
   nicheId,
   platformConfig,
   onUpdatePlatformConfig,
 }: SocialPageProps) {
-  const [confirmingRemove, setConfirmingRemove] = useState(false)
   const [closingTabId, setClosingTabId] = useState<string | null>(null)
 
   const p = getPlatform(platform)
@@ -82,15 +79,6 @@ export function SocialPage({
         </div>
       </FeatureContext.Provider>
 
-      {/* Remove from sidebar button */}
-      <button
-        className="social-remove-btn"
-        onClick={() => setConfirmingRemove(true)}
-        aria-label={`Remove ${p.name} from sidebar`}
-      >
-        Remove from sidebar
-      </button>
-
       {/* Close-tab confirmation */}
       {closingTabId && closingTab && (
         <div className="confirm-overlay" onClick={() => setClosingTabId(null)}>
@@ -114,31 +102,6 @@ export function SocialPage({
         </div>
       )}
 
-      {/* Remove-platform confirmation */}
-      {confirmingRemove && (
-        <div className="confirm-overlay" onClick={() => setConfirmingRemove(false)}>
-          <div className="confirm-dialog" onClick={e => e.stopPropagation()}>
-            <div
-              className="confirm-platform-icon"
-              style={{ background: p.bgGradient ?? p.color }}
-            >
-              <PlatformIcon id={p.id} />
-            </div>
-            <h2 className="confirm-title">Remove {p.name}?</h2>
-            <p className="confirm-body">
-              This will remove {p.name} from your sidebar. You can always add it back later.
-            </p>
-            <div className="confirm-actions">
-              <button className="confirm-cancel" onClick={() => setConfirmingRemove(false)}>
-                Cancel
-              </button>
-              <button className="confirm-remove" onClick={() => { setConfirmingRemove(false); onRemove() }}>
-                Remove
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   )
 }

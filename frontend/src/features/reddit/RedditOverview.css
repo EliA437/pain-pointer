@@ -5,6 +5,12 @@
   max-width: 700px;
 }
 
+.reddit-ov-section--posts {
+  margin-top: 16px;
+  padding-top: 24px;
+  border-top: 1px solid var(--color-border);
+}
+
 /* ── Sub-tab bar ─────────────────────────────────────── */
 
 .reddit-subtab-bar {

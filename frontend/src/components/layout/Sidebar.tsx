@@ -4,7 +4,6 @@ import './Sidebar.css'
 import type { User } from '../../hooks/useAuth'
 import { PLATFORMS } from '../../platforms'
 import type { SocialPlatform } from '../../platforms'
-
 export type Page = 'home' | 'profile' | SocialPlatform
 
 interface SidebarProps {
@@ -14,6 +13,7 @@ interface SidebarProps {
   onSignIn: () => void
   pinnedSocials: SocialPlatform[]
   onAddSocial: (id: SocialPlatform) => void
+  onRemoveSocial: (id: SocialPlatform) => void
   niches: { id: string; name: string }[]
   activeNicheId: string | null
   activeNicheName: string | null
@@ -25,10 +25,26 @@ interface SidebarProps {
 
 export function Sidebar({
   currentPage, onNavigate, user, onSignIn,
-  pinnedSocials, onAddSocial,
+  pinnedSocials, onAddSocial, onRemoveSocial,
   niches, activeNicheId, activeNicheName, onCreateNiche, onSwitchNiche,
   onRenameNiche, onDeleteNiche,
 }: SidebarProps) {
+  // ── Platform menu state ──
+  const [platformMenuId, setPlatformMenuId] = useState<string | null>(null)
+  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null)
+  const platformMenuRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!platformMenuId) return
+    function handleClick(e: MouseEvent) {
+      if (platformMenuRef.current && !platformMenuRef.current.contains(e.target as Node)) {
+        setPlatformMenuId(null)
+      }
+    }
+    document.addEventListener('mousedown', handleClick)
+    return () => document.removeEventListener('mousedown', handleClick)
+  }, [platformMenuId])
+
   // ── Add platform dropdown state ──
   const [addOpen, setAddOpen] = useState(false)
   const [addDropdownTop, setAddDropdownTop] = useState(0)
@@ -250,9 +266,6 @@ export function Sidebar({
       {/* ── Desktop left sidebar ── */}
       <aside className="sidebar">
         <div className="sidebar-logo">
-          <div className="sidebar-logo-icon">
-            <CrosshairIcon />
-          </div>
           <span className="sidebar-logo-text">PainPointer</span>
         </div>
 
@@ -269,14 +282,34 @@ export function Sidebar({
           {/* Pinned social platforms — only shown when a niche is active */}
           {activeNicheId && pinnedSocials.map(id => {
             const platform = PLATFORMS.find(p => p.id === id)!
+            const menuOpen = platformMenuId === id
             return (
-              <SidebarNavItem
-                key={id}
-                icon={<SidebarPlatformIcon id={id} color={platform.color} />}
-                label={platform.name}
-                active={currentPage === id}
-                onClick={() => onNavigate(id)}
-              />
+              <div key={id} className="platform-nav-wrap" ref={menuOpen ? platformMenuRef : null}>
+                <button
+                  className={`sidebar-nav-item platform-nav-item ${currentPage === id ? 'active' : ''}`}
+                  onClick={() => onNavigate(id)}
+                >
+                  <span className="platform-nav-name">{platform.name}</span>
+                  <span
+                    className={`platform-menu-trigger ${menuOpen ? 'open' : ''}`}
+                    role="button"
+                    aria-label={`${platform.name} options`}
+                    onClick={e => { e.stopPropagation(); setPlatformMenuId(o => o === id ? null : id) }}
+                  >
+                    <ChevronDownIcon />
+                  </span>
+                </button>
+                {menuOpen && (
+                  <div className="platform-menu-dropdown">
+                    <button
+                      className="platform-menu-item platform-menu-item--danger"
+                      onClick={() => { setPlatformMenuId(null); setConfirmRemoveId(id) }}
+                    >
+                      Remove from sidebar
+                    </button>
+                  </div>
+                )}
+              </div>
             )
           })}
 
@@ -469,6 +502,35 @@ export function Sidebar({
           )}
         </div>
       )}
+
+      {/* ── Platform remove confirmation ── */}
+      {confirmRemoveId && (() => {
+        const platform = PLATFORMS.find(p => p.id === confirmRemoveId)!
+        return (
+          <div className="sidebar-confirm-overlay" onClick={() => setConfirmRemoveId(null)}>
+            <div className="sidebar-confirm-dialog" onClick={e => e.stopPropagation()}>
+              <h2 className="sidebar-confirm-title">Remove {platform.name}?</h2>
+              <p className="sidebar-confirm-body">
+                Are you sure? All progress will be lost on this social media page.
+              </p>
+              <div className="sidebar-confirm-actions">
+                <button className="sidebar-confirm-cancel" onClick={() => setConfirmRemoveId(null)}>
+                  Cancel
+                </button>
+                <button
+                  className="sidebar-confirm-remove"
+                  onClick={() => {
+                    onRemoveSocial(confirmRemoveId as SocialPlatform)
+                    setConfirmRemoveId(null)
+                  }}
+                >
+                  Remove
+                </button>
+              </div>
+            </div>
+          </div>
+        )
+      })()}
 
       {/* ── Mobile: niche sheet ── */}
       {nicheOpen && user && (

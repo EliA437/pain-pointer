@@ -1,3 +1,5 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=Space+Grotesk:wght@300;400;500;700;900&display=swap');
+
 /* ── Base reset & tokens ──────────────────── */
 
 *,
@@ -9,7 +11,7 @@
 }
 
 :root {
-  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
   line-height: 1.5;
   font-weight: 400;
   font-synthesis: none;
@@ -17,31 +19,40 @@
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 
-  /* Dark mode tokens (default) */
-  --color-bg: #111111;
-  --color-surface: #1a1a1a;
-  --color-surface-2: #222222;
-  --color-border: #252525;
-  --color-border-2: #333333;
-  --color-text: #e5e5e5;
-  --color-text-2: #aaaaaa;
-  --color-muted: #666;
-  --color-accent: #4f8ef7;
-  --color-sidebar-bg: #161616;
+  /* Dark mode tokens */
+  --color-bg:               #0e0e0e;
+  --color-surface:          #191a1a;
+  --color-surface-2:        #1f2020;
+  --color-border:           rgba(72, 72, 72, 0.25);
+  --color-border-2:         rgba(72, 72, 72, 0.45);
+  --color-text:             #e7e5e4;
+  --color-text-2:           #acabaa;
+  --color-muted:            #767575;
+  --color-accent:           #a9c8fb;
+  --color-accent-dim:       #9bbaec;
+  --color-accent-container: #274773;
+  --color-sidebar-bg:       rgba(10, 10, 10, 0.92);
+
+  /* Font families */
+  --font-headline: 'Space Grotesk', system-ui, sans-serif;
+  --font-label:    'Space Grotesk', system-ui, sans-serif;
+  --font-body:     'Inter', system-ui, sans-serif;
 }
 
 /* Light mode tokens */
 [data-theme='light'] {
-  --color-bg: #f4f4f5;
-  --color-surface: #ffffff;
-  --color-surface-2: #f0f0f0;
-  --color-border: #e4e4e7;
-  --color-border-2: #d4d4d8;
-  --color-text: #18181b;
-  --color-text-2: #52525b;
-  --color-muted: #a1a1aa;
-  --color-accent: #2563eb;
-  --color-sidebar-bg: #ffffff;
+  --color-bg:               #f4f4f5;
+  --color-surface:          #ffffff;
+  --color-surface-2:        #f0f0f0;
+  --color-border:           #e4e4e7;
+  --color-border-2:         #d4d4d8;
+  --color-text:             #18181b;
+  --color-text-2:           #52525b;
+  --color-muted:            #a1a1aa;
+  --color-accent:           #2563eb;
+  --color-accent-dim:       #3b82f6;
+  --color-accent-container: #dbeafe;
+  --color-sidebar-bg:       rgba(255, 255, 255, 0.96);
 }
 
 html,
@@ -52,18 +63,35 @@ body,
   color: var(--color-text);
 }
 
-/* ── Scrollbar ────────────────────────────── */
-
-/* Firefox */
-* {
-  scrollbar-width: thin;
-  scrollbar-color: var(--color-border-2) transparent;
+/* Ambient mesh gradient layered behind everything */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  background-image:
+    radial-gradient(at 0% 0%,   rgba(39, 71, 115, 0.18) 0px, transparent 50%),
+    radial-gradient(at 100% 100%, rgba(169, 200, 251, 0.05) 0px, transparent 50%);
+  pointer-events: none;
+  z-index: -1;
 }
 
-/* Chromium / Safari */
+/* Reusable glass-morphism surface */
+.glass {
+  background: rgba(25, 26, 26, 0.55);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+/* ── Scrollbar ────────────────────────────── */
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(72, 72, 72, 0.5) transparent;
+}
+
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
 }
 
 ::-webkit-scrollbar-track {
@@ -71,16 +99,14 @@ body,
 }
 
 ::-webkit-scrollbar-thumb {
-  background: var(--color-border-2);
-  border-radius: 4px;
-  border: 2px solid var(--color-bg);
+  background: rgba(72, 72, 72, 0.5);
+  border-radius: 3px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--color-muted);
+  background: rgba(120, 120, 120, 0.7);
 }
 
-/* Remove default focus outline in favour of our own */
 button:focus-visible {
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
@@ -99,7 +125,6 @@ a:hover {
   text-decoration: underline;
 }
 
-/* Prevent double-tap zoom on mobile buttons */
 button,
 a {
   touch-action: manipulation;

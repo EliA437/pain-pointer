@@ -31,7 +31,6 @@ const PAGE_SIZE = 25
 export function RedditOverview({ token, nicheId, config, onUpdateConfig }: RedditOverviewProps) {
   const subreddits = config?.subreddits ?? []
 
-  const [activeTab, setActiveTab]       = useState<'collection' | 'posts'>('collection')
   const [inputValue, setInputValue]     = useState('')
   const [count, setCount]               = useState(0)
   const [isCollecting, setIsCollecting] = useState(false)
@@ -79,14 +78,14 @@ export function RedditOverview({ token, nicheId, config, onUpdateConfig }: Reddi
     }
   }, [token, nicheId])
 
-  // Load first page when switching to posts tab
+  // Load first page of posts on mount / niche change
   useEffect(() => {
-    if (activeTab === 'posts' && token && nicheId) {
+    if (token && nicheId) {
       setPosts([])
       setPostsOffset(0)
       fetchPosts(0, true)
     }
-  }, [activeTab, token, nicheId, fetchPosts])
+  }, [token, nicheId, fetchPosts])
 
   // ── Single batch call (with retry on rate-limit / transient errors) ──
   const runBatch = useCallback(async (subreddit: string): Promise<{ total: number; more: boolean }> => {
@@ -189,152 +188,136 @@ export function RedditOverview({ token, nicheId, config, onUpdateConfig }: Reddi
 
   return (
     <div className="reddit-overview">
-      {/* Sub-tab bar */}
-      <div className="reddit-subtab-bar">
-        <button
-          className={`reddit-subtab ${activeTab === 'collection' ? 'reddit-subtab--active' : ''}`}
-          onClick={() => setActiveTab('collection')}
-        >
-          Collection
-        </button>
-        <button
-          className={`reddit-subtab ${activeTab === 'posts' ? 'reddit-subtab--active' : ''}`}
-          onClick={() => setActiveTab('posts')}
-        >
-          Scraped Posts
-          {count > 0 && <span className="reddit-subtab-badge">{count.toLocaleString()}</span>}
-        </button>
+
+      {/* ── Collection ── */}
+      <div className="reddit-ov-section">
+        <h2 className="reddit-ov-heading">Data Collection</h2>
+        <p className="reddit-ov-sub">
+          Add the Reddit communities you want to pull pain-point posts from for this niche.
+          PainPointer will collect up to {TARGET.toLocaleString()} posts to power your research tools.
+        </p>
       </div>
 
-      {/* ── Collection tab ── */}
-      {activeTab === 'collection' && (
-        <>
-          <div className="reddit-ov-section">
-            <h2 className="reddit-ov-heading">Data Collection</h2>
-            <p className="reddit-ov-sub">
-              Add the Reddit communities you want to pull pain-point posts from for this niche.
-              PainPointer will collect up to {TARGET.toLocaleString()} posts to power your research tools.
-            </p>
+      <div className="reddit-ov-section">
+        <h3 className="reddit-ov-label">Communities</h3>
+        <div className="reddit-subreddit-list">
+          {subreddits.map(s => (
+            <span key={s} className="reddit-subreddit-tag">
+              r/{s}
+              <button className="reddit-tag-remove" onClick={() => removeSubreddit(s)} aria-label={`Remove r/${s}`}>×</button>
+            </span>
+          ))}
+          <div className="reddit-subreddit-input-wrap">
+            <span className="reddit-subreddit-prefix">r/</span>
+            <input
+              className="reddit-subreddit-input"
+              value={inputValue}
+              onChange={e => setInputValue(e.target.value)}
+              onKeyDown={handleInputKey}
+              placeholder="add subreddit…"
+            />
+            <button className="reddit-subreddit-add-btn" onClick={addSubreddit} disabled={!inputValue.trim()}>
+              Add
+            </button>
           </div>
+        </div>
+      </div>
 
-          <div className="reddit-ov-section">
-            <h3 className="reddit-ov-label">Communities</h3>
-            <div className="reddit-subreddit-list">
-              {subreddits.map(s => (
-                <span key={s} className="reddit-subreddit-tag">
-                  r/{s}
-                  <button className="reddit-tag-remove" onClick={() => removeSubreddit(s)} aria-label={`Remove r/${s}`}>×</button>
-                </span>
-              ))}
-              <div className="reddit-subreddit-input-wrap">
-                <span className="reddit-subreddit-prefix">r/</span>
-                <input
-                  className="reddit-subreddit-input"
-                  value={inputValue}
-                  onChange={e => setInputValue(e.target.value)}
-                  onKeyDown={handleInputKey}
-                  placeholder="add subreddit…"
-                />
-                <button className="reddit-subreddit-add-btn" onClick={addSubreddit} disabled={!inputValue.trim()}>
-                  Add
-                </button>
-              </div>
-            </div>
+      {subreddits.length > 0 && (
+        <div className="reddit-ov-section">
+          <div className="reddit-progress-header">
+            <h3 className="reddit-ov-label">Collection Progress</h3>
+            <span className="reddit-progress-count">{count.toLocaleString()} / {TARGET.toLocaleString()}</span>
           </div>
-
-          {subreddits.length > 0 && (
-            <div className="reddit-ov-section">
-              <div className="reddit-progress-header">
-                <h3 className="reddit-ov-label">Collection Progress</h3>
-                <span className="reddit-progress-count">{count.toLocaleString()} / {TARGET.toLocaleString()}</span>
-              </div>
-              <div className="reddit-progress-bar-track">
-                <div className="reddit-progress-bar-fill" style={{ width: `${pct}%` }} />
-              </div>
-              <p className="reddit-progress-pct">{pct}% complete</p>
-              {error && <p className="reddit-error">{error}</p>}
-              <div className="reddit-collect-row">
-                {count >= TARGET ? (
-                  <span className="reddit-collect-done">✓ Collection complete</span>
-                ) : isCollecting ? (
-                  <button className="reddit-collect-btn reddit-collect-btn--stop" onClick={stopCollecting}>
-                    <StopIcon /> Stop Collecting
-                  </button>
-                ) : (
-                  <button className="reddit-collect-btn" onClick={startCollecting}>
-                    <PlayIcon /> {count > 0 ? 'Continue Collecting' : 'Start Collecting'}
-                  </button>
-                )}
-                {isCollecting && <span className="reddit-collecting-label">Collecting posts…</span>}
-              </div>
-            </div>
-          )}
-
-          {subreddits.length === 0 && (
-            <div className="reddit-ov-empty">
-              <p>Add at least one community above to get started.</p>
-            </div>
-          )}
-        </>
-      )}
-
-      {/* ── Posts tab ── */}
-      {activeTab === 'posts' && (
-        <div className="reddit-posts-tab">
-          {posts.length === 0 && !postsLoading && (
-            <div className="reddit-ov-empty">
-              <p>No posts collected yet. Start collecting from the Collection tab.</p>
-            </div>
-          )}
-
-          {posts.length > 0 && (
-            <>
-              <p className="reddit-posts-meta">
-                Showing {posts.length.toLocaleString()} of {postsTotal.toLocaleString()} posts · sorted by score
-              </p>
-              <div className="reddit-posts-list">
-                {posts.map(post => (
-                  <a
-                    key={post.id}
-                    href={post.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="reddit-post-row"
-                  >
-                    <div className="reddit-post-score">
-                      <ArrowUpIcon />
-                      <span>{post.score.toLocaleString()}</span>
-                    </div>
-                    <div className="reddit-post-body">
-                      <span className="reddit-post-title">{post.title}</span>
-                      <div className="reddit-post-meta">
-                        <span className="reddit-post-sub">r/{post.subreddit}</span>
-                        <span className="reddit-post-comments">💬 {post.num_comments.toLocaleString()}</span>
-                        <span className="reddit-post-date">{formatDate(post.created_utc)}</span>
-                      </div>
-                    </div>
-                    <ExternalLinkIcon />
-                  </a>
-                ))}
-              </div>
-
-              {postsOffset < postsTotal && (
-                <button
-                  className="reddit-load-more"
-                  onClick={() => fetchPosts(postsOffset, false)}
-                  disabled={postsLoading}
-                >
-                  {postsLoading ? 'Loading…' : `Load more (${(postsTotal - postsOffset).toLocaleString()} remaining)`}
-                </button>
-              )}
-            </>
-          )}
-
-          {postsLoading && posts.length === 0 && (
-            <div className="reddit-posts-loading">Loading posts…</div>
-          )}
+          <div className="reddit-progress-bar-track">
+            <div className="reddit-progress-bar-fill" style={{ width: `${pct}%` }} />
+          </div>
+          <p className="reddit-progress-pct">{pct}% complete</p>
+          {error && <p className="reddit-error">{error}</p>}
+          <div className="reddit-collect-row">
+            {count >= TARGET ? (
+              <span className="reddit-collect-done">✓ Collection complete</span>
+            ) : isCollecting ? (
+              <button className="reddit-collect-btn reddit-collect-btn--stop" onClick={stopCollecting}>
+                <StopIcon /> Stop Collecting
+              </button>
+            ) : (
+              <button className="reddit-collect-btn" onClick={startCollecting}>
+                <PlayIcon /> {count > 0 ? 'Continue Collecting' : 'Start Collecting'}
+              </button>
+            )}
+            {isCollecting && <span className="reddit-collecting-label">Collecting posts…</span>}
+          </div>
         </div>
       )}
+
+      {subreddits.length === 0 && (
+        <div className="reddit-ov-empty">
+          <p>Add at least one community above to get started.</p>
+        </div>
+      )}
+
+      {/* ── Scraped Posts ── */}
+      <div className="reddit-ov-section reddit-ov-section--posts">
+        <div className="reddit-progress-header">
+          <h2 className="reddit-ov-heading">Scraped Posts</h2>
+          {count > 0 && <span className="reddit-progress-count">{count.toLocaleString()} posts</span>}
+        </div>
+
+        {posts.length === 0 && !postsLoading && (
+          <div className="reddit-ov-empty">
+            <p>No posts collected yet. Add communities above and start collecting.</p>
+          </div>
+        )}
+
+        {postsLoading && posts.length === 0 && (
+          <div className="reddit-posts-loading">Loading posts…</div>
+        )}
+
+        {posts.length > 0 && (
+          <>
+            <p className="reddit-posts-meta">
+              Showing {posts.length.toLocaleString()} of {postsTotal.toLocaleString()} · sorted by score
+            </p>
+            <div className="reddit-posts-list">
+              {posts.map(post => (
+                <a
+                  key={post.id}
+                  href={post.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="reddit-post-row"
+                >
+                  <div className="reddit-post-score">
+                    <ArrowUpIcon />
+                    <span>{post.score.toLocaleString()}</span>
+                  </div>
+                  <div className="reddit-post-body">
+                    <span className="reddit-post-title">{post.title}</span>
+                    <div className="reddit-post-meta">
+                      <span className="reddit-post-sub">r/{post.subreddit}</span>
+                      <span className="reddit-post-comments">💬 {post.num_comments.toLocaleString()}</span>
+                      <span className="reddit-post-date">{formatDate(post.created_utc)}</span>
+                    </div>
+                  </div>
+                  <ExternalLinkIcon />
+                </a>
+              ))}
+            </div>
+
+            {postsOffset < postsTotal && (
+              <button
+                className="reddit-load-more"
+                onClick={() => fetchPosts(postsOffset, false)}
+                disabled={postsLoading}
+              >
+                {postsLoading ? 'Loading…' : `Load more (${(postsTotal - postsOffset).toLocaleString()} remaining)`}
+              </button>
+            )}
+          </>
+        )}
+      </div>
+
     </div>
   )
 }

@@ -1,9 +1,37 @@
 /* ── Main content ────────────────────────── */
 
 .app-content {
-  margin-left: 240px; /* matches sidebar width */
-  padding: 40px 36px;
+  padding: 20px 20px 20px;
+  padding-top: calc(52px + 20px);
   min-height: 100vh;
+}
+
+/* ── No-niche empty state ─────────────────── */
+
+.app-no-niche {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: calc(100vh - 120px);
+  text-align: center;
+}
+
+.app-no-niche-title {
+  font-family: var(--font-headline);
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--color-text);
+  margin: 0;
+  letter-spacing: -0.3px;
+}
+
+.app-no-niche-sub {
+  font-size: 14px;
+  color: var(--color-muted);
+  margin: 0;
+  line-height: 1.6;
 }
 
 /* ── Loading spinner ─────────────────────── */
@@ -18,8 +46,8 @@
 .app-loading-spinner {
   width: 28px;
   height: 28px;
-  border: 3px solid #2a2a2a;
-  border-top-color: #4f8ef7;
+  border: 2px solid rgba(169, 200, 251, 0.15);
+  border-top-color: #a9c8fb;
   border-radius: 50%;
   animation: spin 0.7s linear infinite;
 }
@@ -32,9 +60,7 @@
 
 @media (max-width: 768px) {
   .app-content {
-    margin-left: 0;
-    padding: 24px 16px;
-    /* push content above bottom bar (60px) + iOS safe area */
-    padding-bottom: calc(60px + env(safe-area-inset-bottom, 0px) + 16px);
+    padding: 20px;
+    padding-top: calc(52px + 16px);
   }
 }
