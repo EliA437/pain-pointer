@@ -1,0 +1,147 @@
+.vot {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  width: 100%;
+}
+
+.vot-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+  margin-bottom: 20px;
+  flex-wrap: wrap;
+}
+
+.vot-title {
+  margin: 0 0 4px;
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--color-text);
+  letter-spacing: -0.2px;
+}
+
+.vot-sub {
+  margin: 0;
+  font-size: 13px;
+  color: var(--color-muted);
+  line-height: 1.5;
+}
+
+.vot-range-tabs {
+  display: flex;
+  gap: 6px;
+}
+
+.vot-range-btn {
+  padding: 7px 12px;
+  border-radius: 7px;
+  border: 1px solid var(--color-border);
+  background: transparent;
+  color: var(--color-muted);
+  font-size: 12px;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.vot-range-btn--active {
+  color: #ff4500;
+  border-color: color-mix(in srgb, #ff4500 38%, transparent);
+  background: color-mix(in srgb, #ff4500 13%, transparent);
+}
+
+.vot-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+}
+
+.vot-label {
+  font-size: 12px;
+  color: var(--color-muted);
+  font-weight: 600;
+}
+
+.vot-select {
+  min-width: 260px;
+  max-width: 420px;
+  padding: 8px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: 13px;
+  font-family: inherit;
+}
+
+.vot-meta {
+  font-size: 12px;
+  color: var(--color-muted);
+}
+
+.vot-chart-wrap {
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  border-radius: 10px;
+  padding: 12px;
+}
+
+.vot-chart-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.vot-grid-line {
+  stroke: var(--color-border);
+  stroke-width: 0.8;
+}
+
+.vot-axis-line {
+  stroke: var(--color-border);
+  stroke-width: 1;
+}
+
+.vot-axis-text {
+  fill: var(--color-muted);
+  font-size: 10px;
+  font-family: var(--font-label);
+}
+
+.vot-line-area {
+  fill: color-mix(in srgb, #ff4500 16%, transparent);
+}
+
+.vot-line-path {
+  fill: none;
+  stroke: #ff4500;
+  stroke-width: 2.2;
+}
+
+.vot-dot {
+  fill: #ff4500;
+  stroke: white;
+  stroke-width: 0.9;
+}
+
+.vot-axis-caption {
+  margin: 6px 4px 0;
+  font-size: 12px;
+  color: var(--color-muted);
+}
+
+.vot-loading,
+.vot-empty,
+.vot-error {
+  font-size: 13px;
+  color: var(--color-muted);
+  padding: 12px 0;
+}
+
+.vot-error {
+  color: #e05b5b;
+}

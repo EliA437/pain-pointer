@@ -60,7 +60,7 @@ export function SocialPage({
       />
 
       {/* Tab content */}
-      <FeatureContext.Provider value={{ token, nicheId }}>
+      <FeatureContext.Provider value={{ token, nicheId, platformConfig: platformConfig as { subreddits: string[] } | null }}>
         <div className="social-tab-content">
           {activeTab.featureId === 'overview' ? (
             platform === 'reddit' ? (

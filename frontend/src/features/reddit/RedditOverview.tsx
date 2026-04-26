@@ -2,6 +2,48 @@ import { useState, useEffect, useRef, useCallback } from 'react'
 import { API_BASE } from '../../constants'
 import './RedditOverview.css'
 
+// ── Popular subreddits shown when picker is empty ───────
+interface SubredditEntry { name: string; description: string; subscribers?: number }
+
+const POPULAR_SUBREDDITS: SubredditEntry[] = [
+  { name: 'entrepreneur',        description: 'Starting and growing a business' },
+  { name: 'startups',            description: 'Startup culture, funding, and growth' },
+  { name: 'smallbusiness',       description: 'Small business owners and side hustles' },
+  { name: 'personalfinance',     description: 'Budgeting, saving, and debt payoff' },
+  { name: 'RealEstate',          description: 'Buying, selling, and renting property' },
+  { name: 'realestateinvesting', description: 'Real estate investment strategies' },
+  { name: 'ecommerce',           description: 'Online stores and dropshipping' },
+  { name: 'Parenting',           description: 'Parenting advice and family life' },
+  { name: 'fitness',             description: 'Working out, training, and nutrition' },
+  { name: 'loseit',              description: 'Weight loss journeys and advice' },
+  { name: 'keto',                description: 'Ketogenic diet and low-carb eating' },
+  { name: 'Skincare',            description: 'Skincare routines and product reviews' },
+  { name: 'jobs',                description: 'Job searching, interviews, and hiring' },
+  { name: 'remotework',          description: 'Working from home and remote jobs' },
+  { name: 'programming',         description: 'Software development and coding' },
+  { name: 'webdev',              description: 'Web development front-end and back-end' },
+  { name: 'marketing',           description: 'Digital and traditional marketing' },
+  { name: 'SEO',                 description: 'Search engine optimization strategies' },
+  { name: 'investing',           description: 'Stock market and investing strategies' },
+  { name: 'CryptoCurrency',      description: 'Crypto markets and blockchain news' },
+  { name: 'DIY',                 description: 'Home improvement and repair projects' },
+  { name: 'travel',              description: 'Travel tips, destinations, and stories' },
+  { name: 'dogs',                description: 'Dog care, training, and breeds' },
+  { name: 'cats',                description: 'Cat behavior and care' },
+  { name: 'Cooking',             description: 'Home cooking recipes and techniques' },
+  { name: 'EatCheapAndHealthy',  description: 'Budget-friendly healthy meals' },
+  { name: 'photography',         description: 'Photography gear, tips, and critique' },
+  { name: 'freelance',           description: 'Freelancing tips, clients, and rates' },
+  { name: 'digitalnomad',        description: 'Working while traveling the world' },
+  { name: 'SaaS',                description: 'SaaS products and business models' },
+]
+
+function fmtSubscribers(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M members`
+  if (n >= 1_000) return `${(n / 1_000).toFixed(0)}K members`
+  return `${n} members`
+}
+
 interface RedditConfig {
   subreddits: string[]
 }
@@ -31,16 +73,67 @@ const PAGE_SIZE = 25
 export function RedditOverview({ token, nicheId, config, onUpdateConfig }: RedditOverviewProps) {
   const subreddits = config?.subreddits ?? []
 
-  const [inputValue, setInputValue]     = useState('')
+  const [searchQuery, setSearchQuery]     = useState('')
+  const [pickerOpen, setPickerOpen]       = useState(false)
+  const [confirmingChange, setConfirmingChange] = useState(false)
+  const [searchResults, setSearchResults] = useState<SubredditEntry[]>([])
+  const [searchLoading, setSearchLoading] = useState(false)
   const [count, setCount]               = useState(0)
   const [isCollecting, setIsCollecting] = useState(false)
   const [error, setError]               = useState<string | null>(null)
+
+  const pickerRef   = useRef<HTMLDivElement>(null)
+  const searchRef   = useRef<HTMLInputElement>(null)
+  const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  // Close picker on outside click
+  useEffect(() => {
+    if (!pickerOpen) return
+    function handler(e: MouseEvent) {
+      if (!pickerRef.current?.contains(e.target as Node)) setPickerOpen(false)
+    }
+    document.addEventListener('mousedown', handler)
+    return () => document.removeEventListener('mousedown', handler)
+  }, [pickerOpen])
+
+  // Debounced live search from Reddit's public API
+  useEffect(() => {
+    const q = searchQuery.trim().toLowerCase().replace(/^r\//, '')
+    if (!q) { setSearchResults([]); setSearchLoading(false); return }
+
+    setSearchLoading(true)
+    if (searchTimer.current) clearTimeout(searchTimer.current)
+    searchTimer.current = setTimeout(async () => {
+      try {
+        const url = `https://www.reddit.com/subreddits/search.json?q=${encodeURIComponent(q)}&limit=15&include_over_18=false`
+        const resp = await fetch(url, { headers: { 'User-Agent': 'PainPointer/1.0' } })
+        if (!resp.ok) throw new Error('failed')
+        const data = await resp.json()
+        const children = data?.data?.children ?? []
+        const results: SubredditEntry[] = children.map((c: { data: { display_name: string; subscribers: number; public_description: string } }) => ({
+          name: c.data.display_name,
+          description: (c.data.public_description || '').replace(/\n/g, ' ').slice(0, 80),
+          subscribers: c.data.subscribers ?? 0,
+        }))
+        setSearchResults(results)
+      } catch {
+        setSearchResults([])
+      } finally {
+        setSearchLoading(false)
+      }
+    }, 350)
+
+    return () => { if (searchTimer.current) clearTimeout(searchTimer.current) }
+  }, [searchQuery])
 
   // Posts tab state
   const [posts, setPosts]         = useState<RedditPost[]>([])
   const [postsOffset, setPostsOffset] = useState(0)
   const [postsTotal, setPostsTotal]   = useState(0)
   const [postsLoading, setPostsLoading] = useState(false)
+
+  // Single subreddit: subreddits[0] or undefined
+  const activeSubreddit = subreddits[0] ?? null
 
   const cursorsRef    = useRef<Record<string, number | null>>({})
   const activeRef     = useRef(false)
@@ -169,20 +262,29 @@ export function RedditOverview({ token, nicheId, config, onUpdateConfig }: Reddi
 
   const stopCollecting = () => { activeRef.current = false; setIsCollecting(false) }
 
-  // ── Subreddit management ──
-  const addSubreddit = () => {
-    const name = inputValue.trim().toLowerCase().replace(/^r\//, '')
-    if (!name || subreddits.includes(name)) { setInputValue(''); return }
-    onUpdateConfig({ subreddits: [...subreddits, name] })
-    setInputValue('')
+  // ── Subreddit management (single per niche) ──
+  const selectSubreddit = (name: string) => {
+    const clean = name.trim().replace(/^r\//, '')
+    if (!clean) return
+    if (activeSubreddit) delete cursorsRef.current[activeSubreddit]
+    onUpdateConfig({ subreddits: [clean] })
+    setPickerOpen(false)
+    setSearchQuery('')
+    setSearchResults([])
   }
-  const removeSubreddit = (name: string) => {
-    onUpdateConfig({ subreddits: subreddits.filter(s => s !== name) })
-    delete cursorsRef.current[name]
+  const clearSubreddit = () => {
+    if (activeSubreddit) delete cursorsRef.current[activeSubreddit]
+    onUpdateConfig({ subreddits: [] })
   }
-  const handleInputKey = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Enter') addSubreddit()
-  }
+
+  // What to show in the dropdown
+  const query = searchQuery.trim().toLowerCase().replace(/^r\//, '')
+  const isSearching = query.length > 0
+  const displayItems: SubredditEntry[] = isSearching ? searchResults : POPULAR_SUBREDDITS
+
+  // Show "use as-is" option when user typed something not matching results exactly
+  const hasExactMatch = searchResults.some(s => s.name.toLowerCase() === query)
+  const showCustom = isSearching && !searchLoading && query.length > 1 && !hasExactMatch
 
   const pct = Math.min(100, Math.round((count / TARGET) * 100))
 
@@ -193,37 +295,108 @@ export function RedditOverview({ token, nicheId, config, onUpdateConfig }: Reddi
       <div className="reddit-ov-section">
         <h2 className="reddit-ov-heading">Data Collection</h2>
         <p className="reddit-ov-sub">
-          Add the Reddit communities you want to pull pain-point posts from for this niche.
-          PainPointer will collect up to {TARGET.toLocaleString()} posts to power your research tools.
+          Pick a subreddit for this niche. PainPointer will collect up to {TARGET.toLocaleString()} posts to power your AI research tools.
         </p>
       </div>
 
       <div className="reddit-ov-section">
-        <h3 className="reddit-ov-label">Communities</h3>
-        <div className="reddit-subreddit-list">
-          {subreddits.map(s => (
-            <span key={s} className="reddit-subreddit-tag">
-              r/{s}
-              <button className="reddit-tag-remove" onClick={() => removeSubreddit(s)} aria-label={`Remove r/${s}`}>×</button>
+        <h3 className="reddit-ov-label">Community</h3>
+        <p className="reddit-ov-sub reddit-ov-sub--sm">One subreddit per niche.</p>
+
+        {/* Selected subreddit */}
+        {activeSubreddit ? (
+          <div className="reddit-selected-wrap">
+            <span className="reddit-subreddit-tag">
+              r/{activeSubreddit}
             </span>
-          ))}
-          <div className="reddit-subreddit-input-wrap">
-            <span className="reddit-subreddit-prefix">r/</span>
-            <input
-              className="reddit-subreddit-input"
-              value={inputValue}
-              onChange={e => setInputValue(e.target.value)}
-              onKeyDown={handleInputKey}
-              placeholder="add subreddit…"
-            />
-            <button className="reddit-subreddit-add-btn" onClick={addSubreddit} disabled={!inputValue.trim()}>
-              Add
-            </button>
+            {confirmingChange ? (
+              <>
+                <span className="reddit-change-confirm-text">All collected posts will be lost. Continue?</span>
+                <button
+                  className="reddit-change-confirm-yes"
+                  onClick={() => { setConfirmingChange(false); clearSubreddit() }}
+                >
+                  Yes, change
+                </button>
+                <button
+                  className="reddit-change-confirm-no"
+                  onClick={() => setConfirmingChange(false)}
+                >
+                  Cancel
+                </button>
+              </>
+            ) : (
+              <button
+                className="reddit-change-btn"
+                onClick={() => setConfirmingChange(true)}
+                disabled={isCollecting}
+              >
+                Change
+              </button>
+            )}
           </div>
-        </div>
+        ) : (
+          /* Picker */
+          <div className="reddit-picker-wrap" ref={pickerRef}>
+            <div className="reddit-picker-input-row">
+              <span className="reddit-subreddit-prefix">r/</span>
+              <input
+                ref={searchRef}
+                className="reddit-subreddit-input"
+                value={searchQuery}
+                onChange={e => { setSearchQuery(e.target.value); setPickerOpen(true) }}
+                onFocus={() => setPickerOpen(true)}
+                onKeyDown={e => {
+                  if (e.key === 'Enter' && query) selectSubreddit(query)
+                  if (e.key === 'Escape') setPickerOpen(false)
+                }}
+                placeholder="Search subreddits…"
+                autoComplete="off"
+              />
+            </div>
+
+            {pickerOpen && (
+              <div className="reddit-picker-dropdown">
+                {!isSearching && (
+                  <p className="reddit-picker-section-label">Popular communities</p>
+                )}
+                {searchLoading && (
+                  <p className="reddit-picker-empty">Searching…</p>
+                )}
+                {!searchLoading && displayItems.map(s => (
+                  <button
+                    key={s.name}
+                    className="reddit-picker-item"
+                    onClick={() => selectSubreddit(s.name)}
+                  >
+                    <span className="reddit-picker-name">r/{s.name}</span>
+                    <span className="reddit-picker-desc">
+                      {s.description || ''}
+                    </span>
+                    {s.subscribers != null && s.subscribers > 0 && (
+                      <span className="reddit-picker-cat">{fmtSubscribers(s.subscribers)}</span>
+                    )}
+                  </button>
+                ))}
+                {showCustom && (
+                  <button
+                    className="reddit-picker-item reddit-picker-item--custom"
+                    onClick={() => selectSubreddit(query)}
+                  >
+                    <span className="reddit-picker-name">r/{query}</span>
+                    <span className="reddit-picker-desc">Use this subreddit</span>
+                  </button>
+                )}
+                {!searchLoading && isSearching && displayItems.length === 0 && !showCustom && (
+                  <p className="reddit-picker-empty">No results. Try a different term.</p>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
-      {subreddits.length > 0 && (
+      {activeSubreddit && (
         <div className="reddit-ov-section">
           <div className="reddit-progress-header">
             <h3 className="reddit-ov-label">Collection Progress</h3>
@@ -251,9 +424,9 @@ export function RedditOverview({ token, nicheId, config, onUpdateConfig }: Reddi
         </div>
       )}
 
-      {subreddits.length === 0 && (
+      {!activeSubreddit && (
         <div className="reddit-ov-empty">
-          <p>Add at least one community above to get started.</p>
+          <p>Search and select a community above to get started.</p>
         </div>
       )}
 

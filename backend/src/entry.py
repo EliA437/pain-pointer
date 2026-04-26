@@ -10,6 +10,7 @@ import json
 import math
 import secrets
 import time
+from datetime import datetime, timedelta
 from typing import Any, Dict, Optional
 from urllib.parse import parse_qs, urlencode, urlparse
 
@@ -326,35 +327,11 @@ class Default(WorkerEntrypoint):
                     permalink    = post.get("permalink") or ""
                     post_url     = f"https://reddit.com{permalink}" if permalink else ""
 
-                    # Fetch top 3 comments for this post from PullPush
-                    top_comments_json = "[]"
-                    try:
-                        comments_url = (
-                            f"https://api.pullpush.io/reddit/search/comment/"
-                            f"?link_id=t3_{post_id}&size=3&sort_type=score&sort=desc"
-                        )
-                        c_resp = await _fetch(comments_url, headers={"User-Agent": "PainPointer/1.0"})
-                        if int(c_resp.status) == 200:
-                            c_json = await c_resp.json()
-                            c_data = c_json.to_py() if hasattr(c_json, "to_py") else {}
-                            raw_comments = c_data.get("data", []) or []
-                            top_comments = [
-                                {
-                                    "author": str(c.get("author") or ""),
-                                    "body":   (c.get("body") or "")[:1000],
-                                    "score":  int(c.get("score") or 0),
-                                }
-                                for c in raw_comments[:3]
-                            ]
-                            top_comments_json = json.dumps(top_comments)
-                    except Exception:
-                        pass
-
                     result = await self.env.DB.prepare(
                         "INSERT OR IGNORE INTO reddit_posts "
-                        "(user_id, niche_id, subreddit, post_id, title, selftext, score, num_comments, created_utc, url, top_comments) "
-                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-                    ).bind(user_id, niche_id, subreddit, post_id, title, selftext, score, num_comments, created_utc, post_url, top_comments_json).run()
+                        "(user_id, niche_id, subreddit, post_id, title, selftext, score, num_comments, created_utc, url) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                    ).bind(user_id, niche_id, subreddit, post_id, title, selftext, score, num_comments, created_utc, post_url).run()
 
                     changes = getattr(result, "changes", None) or getattr(result, "rowsAffected", 0)
                     if changes and int(changes) > 0:
@@ -660,6 +637,148 @@ class Default(WorkerEntrypoint):
             except Exception as e:
                 return Response.json({"error": str(e)}, status=500, headers=_cors_headers())
 
+        # POST /features/reddit/painpoint-over-time
+        # Body: { niche_id, pain_point, range: "week" | "month" | "year" }
+        # Returns line-graph ready bucketed mention counts of the selected pain point.
+        if path == "/features/reddit/painpoint-over-time" and request.method == "POST":
+            payload = _auth_user(request, jwt_secret)
+            if not payload:
+                return Response.json({"error": "unauthorized"}, status=401, headers=_cors_headers())
+            try:
+                body = await request.json()
+                body_py = body.to_py() if hasattr(body, "to_py") else body
+                niche_id = str(body_py.get("niche_id", "")).strip()
+                selected_pain_point = str(body_py.get("pain_point", "")).strip()
+                range_key = str(body_py.get("range", "year")).strip().lower()
+                user_id = payload.get("sub")
+
+                if not niche_id:
+                    return Response.json({"error": "niche_id required"}, status=400, headers=_cors_headers())
+
+                if range_key not in {"week", "month", "year"}:
+                    range_key = "year"
+
+                # Load available pain points from existing analysis so frontend can show a selector.
+                analysis_row = await self.env.DB.prepare(
+                    "SELECT results FROM reddit_pain_analyses WHERE user_id = ? AND niche_id = ?"
+                ).bind(user_id, niche_id).first()
+
+                if not analysis_row:
+                    return Response.json({"error": "No analysis found. Run pain point analysis first."}, status=404, headers=_cors_headers())
+
+                analysis_py = analysis_row.to_py() if hasattr(analysis_row, "to_py") else {}
+                try:
+                    pain_results = json.loads(analysis_py.get("results") or "[]")
+                except Exception:
+                    pain_results = []
+
+                pain_points = [
+                    str(p.get("pain_point", "")).strip()
+                    for p in pain_results
+                    if isinstance(p, dict) and str(p.get("pain_point", "")).strip()
+                ]
+                if not pain_points:
+                    return Response.json({"error": "No pain points found in analysis."}, status=400, headers=_cors_headers())
+
+                if not selected_pain_point:
+                    selected_pain_point = pain_points[0]
+
+                # Time-bucket setup
+                # Anchor to the most recent post we have for this niche instead of wall-clock "now".
+                # PullPush archive data can be historical, so using datetime.utcnow() often yields all-zero charts.
+                max_row = await self.env.DB.prepare(
+                    "SELECT MAX(created_utc) AS max_created FROM reddit_posts WHERE user_id = ? AND niche_id = ?"
+                ).bind(user_id, niche_id).first()
+                max_created = int(getattr(max_row, "max_created", 0) or 0) if max_row else 0
+                anchor_dt = datetime.utcfromtimestamp(max_created) if max_created > 0 else datetime.utcnow()
+
+                if range_key == "week":
+                    end_day = datetime(anchor_dt.year, anchor_dt.month, anchor_dt.day)
+                    start_dt = end_day - timedelta(days=6)
+                    bucket_fmt = "%Y-%m-%d"
+                    labels = [(start_dt + timedelta(days=i)).strftime("%Y-%m-%d") for i in range(7)]  # 7 daily buckets
+                elif range_key == "month":
+                    end_day = datetime(anchor_dt.year, anchor_dt.month, anchor_dt.day)
+                    start_dt = end_day - timedelta(days=29)
+                    bucket_fmt = "%Y-%m-%d"
+                    labels = [(start_dt + timedelta(days=i)).strftime("%Y-%m-%d") for i in range(30)]  # 30 daily buckets
+                else:  # year
+                    # Current month + previous 11 months
+                    y = anchor_dt.year
+                    m = anchor_dt.month
+                    month_pairs = []
+                    for _ in range(12):
+                        month_pairs.append((y, m))
+                        m -= 1
+                        if m == 0:
+                            m = 12
+                            y -= 1
+                    month_pairs.reverse()
+                    labels = [f"{yy:04d}-{mm:02d}" for yy, mm in month_pairs]
+                    first_y, first_m = month_pairs[0]
+                    start_dt = datetime(first_y, first_m, 1)
+                    bucket_fmt = "%Y-%m"
+
+                start_utc = int(start_dt.timestamp())
+
+                # Mention matching rule:
+                # - split selected pain point into meaningful tokens
+                # - require all tokens to be present in title/selftext
+                base_text = "LOWER(COALESCE(title, '') || ' ' || COALESCE(selftext, ''))"
+                tokens = [t for t in selected_pain_point.lower().replace("/", " ").split() if len(t) >= 3]
+                if not tokens:
+                    tokens = [selected_pain_point.lower()]
+
+                like_filters = " AND ".join([f"{base_text} LIKE ?" for _ in tokens])
+                sql = (
+                    f"SELECT strftime('{bucket_fmt}', created_utc, 'unixepoch') AS bucket, COUNT(*) AS cnt "
+                    "FROM reddit_posts "
+                    "WHERE user_id = ? AND niche_id = ? AND created_utc >= ? "
+                    f"AND {like_filters} "
+                    "GROUP BY bucket ORDER BY bucket ASC"
+                )
+                params = [user_id, niche_id, start_utc] + [f"%{t}%" for t in tokens]
+                bound = self.env.DB.prepare(sql).bind(*params)
+                rows = await bound.all()
+
+                raw = rows.results if hasattr(rows, "results") else []
+                count_by_bucket = {}
+                for row in raw:
+                    key = str(getattr(row, "bucket", "") or "")
+                    count_by_bucket[key] = int(getattr(row, "cnt", 0) or 0)
+
+                series = [{"x": label, "y": int(count_by_bucket.get(label, 0))} for label in labels]
+
+                # If strict "all tokens" matching yields no signal, relax to "any token"
+                # so switching pain points still produces useful graph variation.
+                if sum(p["y"] for p in series) == 0 and len(tokens) > 1:
+                    or_filters = " OR ".join([f"{base_text} LIKE ?" for _ in tokens])
+                    relaxed_sql = (
+                        f"SELECT strftime('{bucket_fmt}', created_utc, 'unixepoch') AS bucket, COUNT(*) AS cnt "
+                        "FROM reddit_posts "
+                        "WHERE user_id = ? AND niche_id = ? AND created_utc >= ? "
+                        f"AND ({or_filters}) "
+                        "GROUP BY bucket ORDER BY bucket ASC"
+                    )
+                    relaxed_params = [user_id, niche_id, start_utc] + [f"%{t}%" for t in tokens]
+                    relaxed_rows = await self.env.DB.prepare(relaxed_sql).bind(*relaxed_params).all()
+                    relaxed_raw = relaxed_rows.results if hasattr(relaxed_rows, "results") else []
+                    relaxed_count_by_bucket = {}
+                    for row in relaxed_raw:
+                        key = str(getattr(row, "bucket", "") or "")
+                        relaxed_count_by_bucket[key] = int(getattr(row, "cnt", 0) or 0)
+                    series = [{"x": label, "y": int(relaxed_count_by_bucket.get(label, 0))} for label in labels]
+
+                return Response.json({
+                    "range": range_key,
+                    "pain_point": selected_pain_point,
+                    "pain_points": pain_points[:100],
+                    "series": series,
+                    "anchor_utc": int(anchor_dt.timestamp()),
+                }, headers=_cors_headers())
+            except Exception as e:
+                return Response.json({"error": str(e)}, status=500, headers=_cors_headers())
+
         # POST /features/reddit/pain-analysis-chart
         # Body: { niche_id, chart_type: "impact_bar" | "scatter" | "category_bar" | "severity_dist" }
         # Uses matplotlib (Pyodide) to generate a PNG chart and return it as base64.
@@ -832,6 +951,162 @@ class Default(WorkerEntrypoint):
                 buf.close()
 
                 return Response.json({"image": f"data:image/png;base64,{img_b64}"}, headers=_cors_headers())
+
+            except Exception as e:
+                return Response.json({"error": str(e)}, status=500, headers=_cors_headers())
+
+        # POST /features/reddit/top-theme-today
+        # Body: { niche_id, subreddits: ["entrepreneur", "startups", ...] }
+        # Fetches today's hot posts from Reddit public JSON, sends titles to GPT,
+        # returns top themes with severity scores and example posts.
+        # Results are cached in D1 for 6 hours.
+        if path == "/features/reddit/top-theme-today" and request.method == "POST":
+            payload = _auth_user(request, jwt_secret)
+            if not payload:
+                return Response.json({"error": "unauthorized"}, status=401, headers=_cors_headers())
+
+            openai_key = getattr(self.env, "OPENAI_API_KEY", "")
+            if not openai_key:
+                return Response.json({"error": "OPENAI_API_KEY not configured"}, status=500, headers=_cors_headers())
+
+            try:
+                body = await request.json()
+                body_py = body.to_py() if hasattr(body, "to_py") else body
+                niche_id   = str(body_py.get("niche_id", "")).strip()
+                subreddits = [str(s).strip().lower().lstrip("r/") for s in (body_py.get("subreddits") or []) if str(s).strip()]
+                user_id    = payload.get("sub")
+                force      = bool(body_py.get("force", False))
+
+                if not niche_id:
+                    return Response.json({"error": "niche_id required"}, status=400, headers=_cors_headers())
+                if not subreddits:
+                    return Response.json({"error": "subreddits required"}, status=400, headers=_cors_headers())
+
+                SIX_HOURS = 6 * 60 * 60
+                now = int(time.time())
+
+                # ── Check cache ──────────────────────────────────
+                if not force:
+                    cache_row = await self.env.DB.prepare(
+                        "SELECT result_json, subreddits, created_at FROM reddit_top_themes "
+                        "WHERE user_id = ? AND niche_id = ? AND created_at > ? "
+                        "ORDER BY created_at DESC LIMIT 1"
+                    ).bind(user_id, niche_id, now - SIX_HOURS).first()
+
+                    if cache_row:
+                        cache_py = cache_row.to_py() if hasattr(cache_row, "to_py") else {}
+                        try:
+                            result = json.loads(cache_py.get("result_json") or "{}")
+                            result["cached"] = True
+                            result["created_at"] = int(cache_py.get("created_at", now))
+                            return Response.json(result, headers=_cors_headers())
+                        except Exception:
+                            pass  # cache corrupt — fall through to fresh fetch
+
+                # ── Fetch hot posts from Reddit public JSON ───────
+                all_titles = []
+                sub_post_map = {}  # subreddit → list of titles
+
+                for sub in subreddits:
+                    reddit_url = f"https://www.reddit.com/r/{sub}/hot.json?limit=25"
+                    try:
+                        reddit_resp = await _fetch(
+                            reddit_url,
+                            headers={"User-Agent": "PainPointer/1.0"}
+                        )
+                        if int(reddit_resp.status) != 200:
+                            sub_post_map[sub] = []
+                            continue
+                        reddit_json = await reddit_resp.json()
+                        reddit_data = reddit_json.to_py() if hasattr(reddit_json, "to_py") else {}
+                        posts_raw = (reddit_data.get("data") or {}).get("children") or []
+                        titles = []
+                        for child in posts_raw:
+                            post = (child.get("data") or {}) if isinstance(child, dict) else {}
+                            title = (post.get("title") or "").strip()
+                            if title and not post.get("stickied", False):
+                                titles.append(title)
+                        sub_post_map[sub] = titles
+                        all_titles.extend(titles)
+                    except Exception:
+                        sub_post_map[sub] = []
+
+                if not all_titles:
+                    return Response.json({"error": "Could not fetch posts from Reddit. Try again shortly."}, status=502, headers=_cors_headers())
+
+                # ── Build GPT prompt ─────────────────────────────
+                post_lines = "\n".join(f"{i+1}. {t}" for i, t in enumerate(all_titles[:150]))
+                subreddit_list = ", ".join(f"r/{s}" for s in subreddits)
+
+                prompt = (
+                    f"These are today's hot Reddit post titles from {subreddit_list}.\n\n"
+                    f"Identify the top 5 pain-point themes people are talking about today.\n"
+                    f"For each theme:\n"
+                    f'- "theme": short name, max 5 words\n'
+                    f'- "summary": one sentence describing why people are frustrated or what they need\n'
+                    f'- "severity": integer 1-10 (how much pain/urgency this represents)\n'
+                    f'- "count": how many of the titles relate to this theme\n'
+                    f'- "example_title": the single most representative title from the list\n'
+                    f'- "category": one of: Frustration, How-To Request, Broken/Not Working, Feature Request, Complaint, Cost/Value, Other\n\n'
+                    f'Return a JSON object with a single key "themes" containing an array of 5 objects.\n\n'
+                    f"Titles:\n{post_lines}"
+                )
+
+                oai_payload = {
+                    "model": "gpt-4o-mini",
+                    "messages": [
+                        {"role": "system", "content": "You analyze Reddit post titles to surface pain-point themes. Always respond with valid JSON."},
+                        {"role": "user",   "content": prompt},
+                    ],
+                    "response_format": {"type": "json_object"},
+                    "temperature": 0.2,
+                    "max_tokens": 1200,
+                }
+
+                oai_resp = await _fetch(
+                    "https://api.openai.com/v1/chat/completions",
+                    method="POST",
+                    headers={
+                        "Content-Type":  "application/json",
+                        "Authorization": f"Bearer {openai_key}",
+                    },
+                    body=json.dumps(oai_payload),
+                )
+
+                if int(oai_resp.status) != 200:
+                    err_text = await oai_resp.text()
+                    return Response.json({"error": f"OpenAI error: {err_text[:200]}"}, status=502, headers=_cors_headers())
+
+                oai_json = await oai_resp.json()
+                oai_data = oai_json.to_py() if hasattr(oai_json, "to_py") else {}
+                content = ""
+                try:
+                    content = oai_data["choices"][0]["message"]["content"].strip()
+                    parsed = json.loads(content)
+                    themes = parsed.get("themes") or []
+                except Exception:
+                    return Response.json({"error": "Failed to parse AI response", "raw": content[:300]}, status=500, headers=_cors_headers())
+
+                result = {
+                    "themes":       themes,
+                    "subreddits":   subreddits,
+                    "post_count":   len(all_titles),
+                    "cached":       False,
+                    "created_at":   now,
+                }
+
+                # ── Cache in D1 ──────────────────────────────────
+                await self.env.DB.prepare(
+                    "INSERT INTO reddit_top_themes (user_id, niche_id, subreddits, result_json, created_at) "
+                    "VALUES (?, ?, ?, ?, ?)"
+                ).bind(
+                    user_id, niche_id,
+                    json.dumps(subreddits),
+                    json.dumps(result),
+                    now,
+                ).run()
+
+                return Response.json(result, headers=_cors_headers())
 
             except Exception as e:
                 return Response.json({"error": str(e)}, status=500, headers=_cors_headers())
