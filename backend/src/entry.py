@@ -779,6 +779,261 @@ class Default(WorkerEntrypoint):
             except Exception as e:
                 return Response.json({"error": str(e)}, status=500, headers=_cors_headers())
 
+        # POST /features/reddit/geo-distribution
+        # Body: { niche_id, pain_point, range: "week" | "month" | "year" }
+        # Returns inferred geographic distribution for posts mentioning a pain point.
+        if path == "/features/reddit/geo-distribution" and request.method == "POST":
+            payload = _auth_user(request, jwt_secret)
+            if not payload:
+                return Response.json({"error": "unauthorized"}, status=401, headers=_cors_headers())
+            try:
+                body = await request.json()
+                body_py = body.to_py() if hasattr(body, "to_py") else body
+                niche_id = str(body_py.get("niche_id", "")).strip()
+                selected_pain_point = str(body_py.get("pain_point", "")).strip()
+                range_key = str(body_py.get("range", "year")).strip().lower()
+                user_id = payload.get("sub")
+
+                if not niche_id:
+                    return Response.json({"error": "niche_id required"}, status=400, headers=_cors_headers())
+                if range_key not in {"week", "month", "year"}:
+                    range_key = "year"
+
+                # Pull candidate pain points from saved analysis.
+                analysis_row = await self.env.DB.prepare(
+                    "SELECT results FROM reddit_pain_analyses WHERE user_id = ? AND niche_id = ?"
+                ).bind(user_id, niche_id).first()
+                if not analysis_row:
+                    return Response.json({"error": "No analysis found. Run pain point analysis first."}, status=404, headers=_cors_headers())
+
+                analysis_py = analysis_row.to_py() if hasattr(analysis_row, "to_py") else {}
+                try:
+                    pain_results = json.loads(analysis_py.get("results") or "[]")
+                except Exception:
+                    pain_results = []
+
+                pain_points = [
+                    str(p.get("pain_point", "")).strip()
+                    for p in pain_results
+                    if isinstance(p, dict) and str(p.get("pain_point", "")).strip()
+                ]
+                if not pain_points:
+                    return Response.json({"error": "No pain points found in analysis."}, status=400, headers=_cors_headers())
+                if not selected_pain_point:
+                    selected_pain_point = pain_points[0]
+
+                # Range setup anchored to latest post timestamp.
+                max_row = await self.env.DB.prepare(
+                    "SELECT MAX(created_utc) AS max_created FROM reddit_posts WHERE user_id = ? AND niche_id = ?"
+                ).bind(user_id, niche_id).first()
+                max_created = int(getattr(max_row, "max_created", 0) or 0) if max_row else 0
+                anchor_dt = datetime.utcfromtimestamp(max_created) if max_created > 0 else datetime.utcnow()
+                if range_key == "week":
+                    start_dt = datetime(anchor_dt.year, anchor_dt.month, anchor_dt.day) - timedelta(days=6)
+                elif range_key == "month":
+                    start_dt = datetime(anchor_dt.year, anchor_dt.month, anchor_dt.day) - timedelta(days=29)
+                else:
+                    y = anchor_dt.year
+                    m = anchor_dt.month
+                    for _ in range(11):
+                        m -= 1
+                        if m == 0:
+                            m = 12
+                            y -= 1
+                    start_dt = datetime(y, m, 1)
+                start_utc = int(start_dt.timestamp())
+
+                base_text = "LOWER(COALESCE(title, '') || ' ' || COALESCE(selftext, ''))"
+                tokens = [t for t in selected_pain_point.lower().replace("/", " ").split() if len(t) >= 3]
+                if not tokens:
+                    tokens = [selected_pain_point.lower()]
+
+                like_filters = " AND ".join([f"{base_text} LIKE ?" for _ in tokens])
+                sql = (
+                    "SELECT subreddit, title, selftext FROM reddit_posts "
+                    "WHERE user_id = ? AND niche_id = ? AND created_utc >= ? "
+                    f"AND {like_filters}"
+                )
+                params = [user_id, niche_id, start_utc] + [f"%{t}%" for t in tokens]
+                rows = await self.env.DB.prepare(sql).bind(*params).all()
+                posts = rows.results if hasattr(rows, "results") else []
+
+                # Relax match if strict query produced no rows.
+                if len(posts) == 0 and len(tokens) > 1:
+                    or_filters = " OR ".join([f"{base_text} LIKE ?" for _ in tokens])
+                    relaxed_sql = (
+                        "SELECT subreddit, title, selftext FROM reddit_posts "
+                        "WHERE user_id = ? AND niche_id = ? AND created_utc >= ? "
+                        f"AND ({or_filters})"
+                    )
+                    relaxed_params = [user_id, niche_id, start_utc] + [f"%{t}%" for t in tokens]
+                    relaxed_rows = await self.env.DB.prepare(relaxed_sql).bind(*relaxed_params).all()
+                    posts = relaxed_rows.results if hasattr(relaxed_rows, "results") else []
+
+                # Country centroids
+                country_centroids = {
+                    "US": (39.8, -98.6), "CA": (56.1, -106.3), "GB": (55.0, -3.5), "IE": (53.4, -8.0),
+                    "AU": (-25.3, 133.8), "NZ": (-41.0, 174.0), "IN": (22.9, 79.0), "PK": (30.4, 69.3),
+                    "DE": (51.2, 10.4), "FR": (46.2, 2.2), "ES": (40.4, -3.7), "IT": (41.9, 12.5),
+                    "NL": (52.1, 5.3), "SE": (60.1, 18.6), "NO": (60.5, 8.5), "BR": (-14.2, -51.9),
+                    "MX": (23.6, -102.5), "AR": (-38.4, -63.6), "CL": (-35.7, -71.5), "JP": (36.2, 138.2),
+                    "KR": (36.5, 127.9), "CN": (35.8, 104.1), "SG": (1.35, 103.8), "AE": (24.3, 54.3),
+                    "ZA": (-30.6, 22.9), "NG": (9.1, 8.7), "KE": (0.0, 37.9), "PH": (12.9, 122.8),
+                }
+
+                # City centroids (v1 curated; inferred from subreddit/text mentions)
+                city_centroids = {
+                    "new_york": ("New York, US", "US", 40.7128, -74.0060),
+                    "los_angeles": ("Los Angeles, US", "US", 34.0522, -118.2437),
+                    "chicago": ("Chicago, US", "US", 41.8781, -87.6298),
+                    "san_francisco": ("San Francisco, US", "US", 37.7749, -122.4194),
+                    "seattle": ("Seattle, US", "US", 47.6062, -122.3321),
+                    "austin": ("Austin, US", "US", 30.2672, -97.7431),
+                    "miami": ("Miami, US", "US", 25.7617, -80.1918),
+                    "toronto": ("Toronto, CA", "CA", 43.6532, -79.3832),
+                    "vancouver": ("Vancouver, CA", "CA", 49.2827, -123.1207),
+                    "montreal": ("Montreal, CA", "CA", 45.5019, -73.5674),
+                    "london": ("London, GB", "GB", 51.5074, -0.1278),
+                    "manchester": ("Manchester, GB", "GB", 53.4808, -2.2426),
+                    "dublin": ("Dublin, IE", "IE", 53.3498, -6.2603),
+                    "sydney": ("Sydney, AU", "AU", -33.8688, 151.2093),
+                    "melbourne": ("Melbourne, AU", "AU", -37.8136, 144.9631),
+                    "auckland": ("Auckland, NZ", "NZ", -36.8509, 174.7645),
+                    "mumbai": ("Mumbai, IN", "IN", 19.0760, 72.8777),
+                    "delhi": ("Delhi, IN", "IN", 28.6139, 77.2090),
+                    "bangalore": ("Bengaluru, IN", "IN", 12.9716, 77.5946),
+                    "berlin": ("Berlin, DE", "DE", 52.5200, 13.4050),
+                    "paris": ("Paris, FR", "FR", 48.8566, 2.3522),
+                    "madrid": ("Madrid, ES", "ES", 40.4168, -3.7038),
+                    "rome": ("Rome, IT", "IT", 41.9028, 12.4964),
+                    "amsterdam": ("Amsterdam, NL", "NL", 52.3676, 4.9041),
+                    "stockholm": ("Stockholm, SE", "SE", 59.3293, 18.0686),
+                    "oslo": ("Oslo, NO", "NO", 59.9139, 10.7522),
+                    "sao_paulo": ("Sao Paulo, BR", "BR", -23.5505, -46.6333),
+                    "mexico_city": ("Mexico City, MX", "MX", 19.4326, -99.1332),
+                    "buenos_aires": ("Buenos Aires, AR", "AR", -34.6037, -58.3816),
+                    "santiago": ("Santiago, CL", "CL", -33.4489, -70.6693),
+                    "tokyo": ("Tokyo, JP", "JP", 35.6762, 139.6503),
+                    "seoul": ("Seoul, KR", "KR", 37.5665, 126.9780),
+                    "beijing": ("Beijing, CN", "CN", 39.9042, 116.4074),
+                    "singapore_city": ("Singapore, SG", "SG", 1.3521, 103.8198),
+                    "dubai": ("Dubai, AE", "AE", 25.2048, 55.2708),
+                    "cape_town": ("Cape Town, ZA", "ZA", -33.9249, 18.4241),
+                    "lagos": ("Lagos, NG", "NG", 6.5244, 3.3792),
+                    "nairobi": ("Nairobi, KE", "KE", -1.2921, 36.8219),
+                    "manila": ("Manila, PH", "PH", 14.5995, 120.9842),
+                }
+
+                keyword_to_city = [
+                    ("new york", "new_york"), ("nyc", "new_york"),
+                    ("los angeles", "los_angeles"), ("la ", "los_angeles"),
+                    ("chicago", "chicago"), ("san francisco", "san_francisco"), ("sf ", "san_francisco"),
+                    ("seattle", "seattle"), ("austin", "austin"), ("miami", "miami"),
+                    ("toronto", "toronto"), ("vancouver", "vancouver"), ("montreal", "montreal"),
+                    ("london", "london"), ("manchester", "manchester"), ("dublin", "dublin"),
+                    ("sydney", "sydney"), ("melbourne", "melbourne"), ("auckland", "auckland"),
+                    ("mumbai", "mumbai"), ("delhi", "delhi"), ("bangalore", "bangalore"), ("bengaluru", "bangalore"),
+                    ("berlin", "berlin"), ("paris", "paris"), ("madrid", "madrid"), ("rome", "rome"),
+                    ("amsterdam", "amsterdam"), ("stockholm", "stockholm"), ("oslo", "oslo"),
+                    ("sao paulo", "sao_paulo"), ("mexico city", "mexico_city"),
+                    ("buenos aires", "buenos_aires"), ("santiago", "santiago"),
+                    ("tokyo", "tokyo"), ("seoul", "seoul"), ("beijing", "beijing"),
+                    ("singapore", "singapore_city"), ("dubai", "dubai"),
+                    ("cape town", "cape_town"), ("lagos", "lagos"), ("nairobi", "nairobi"), ("manila", "manila"),
+                ]
+
+                keyword_to_country = [
+                    ("united states", "US"), ("usa", "US"), ("u.s.", "US"), ("america", "US"),
+                    ("canada", "CA"), ("united kingdom", "GB"), ("uk", "GB"), ("britain", "GB"), ("england", "GB"),
+                    ("ireland", "IE"), ("australia", "AU"), ("new zealand", "NZ"),
+                    ("india", "IN"), ("pakistan", "PK"), ("germany", "DE"), ("france", "FR"),
+                    ("spain", "ES"), ("italy", "IT"), ("netherlands", "NL"), ("sweden", "SE"), ("norway", "NO"),
+                    ("brazil", "BR"), ("mexico", "MX"), ("argentina", "AR"), ("chile", "CL"),
+                    ("japan", "JP"), ("korea", "KR"), ("china", "CN"), ("singapore", "SG"),
+                    ("uae", "AE"), ("south africa", "ZA"), ("nigeria", "NG"), ("kenya", "KE"), ("philippines", "PH"),
+                ]
+
+                subreddit_to_city = {
+                    "nyc": "new_york", "losangeles": "los_angeles", "chicago": "chicago", "sanfrancisco": "san_francisco",
+                    "seattle": "seattle", "austin": "austin", "miami": "miami", "toronto": "toronto",
+                    "vancouver": "vancouver", "london": "london", "dublin": "dublin", "sydney": "sydney",
+                    "melbourne": "melbourne", "tokyo": "tokyo", "singapore": "singapore_city", "dubai": "dubai",
+                }
+                subreddit_to_country = {
+                    "realestate": "US", "canada": "CA", "australia": "AU", "unitedkingdom": "GB",
+                    "ukpersonalfinance": "GB", "ireland": "IE", "india": "IN", "europe": "DE", "japan": "JP",
+                }
+
+                def infer_location(subreddit: str, title: str, selftext: str) -> Optional[Dict[str, Any]]:
+                    sub_l = (subreddit or "").lower()
+                    text = f"{sub_l} {(title or '').lower()} {(selftext or '').lower()}"
+
+                    # Highest confidence: location subreddit maps directly to city
+                    if sub_l in subreddit_to_city and subreddit_to_city[sub_l] in city_centroids:
+                        city_key = subreddit_to_city[sub_l]
+                        city_name, cc, lat, lng = city_centroids[city_key]
+                        return {"code": city_key, "name": city_name, "country_code": cc, "lat": lat, "lng": lng, "granularity": "city", "confidence": 0.92}
+
+                    # Medium confidence: explicit city keyword in text
+                    for kw, city_key in keyword_to_city:
+                        if kw in text and city_key in city_centroids:
+                            city_name, cc, lat, lng = city_centroids[city_key]
+                            return {"code": city_key, "name": city_name, "country_code": cc, "lat": lat, "lng": lng, "granularity": "city", "confidence": 0.78}
+
+                    # Lower confidence: country-level inference
+                    if sub_l in subreddit_to_country and subreddit_to_country[sub_l] in country_centroids:
+                        cc = subreddit_to_country[sub_l]
+                        lat, lng = country_centroids[cc]
+                        return {"code": cc, "name": cc, "country_code": cc, "lat": lat, "lng": lng, "granularity": "country", "confidence": 0.62}
+                    for kw, cc in keyword_to_country:
+                        if kw in text and cc in country_centroids:
+                            lat, lng = country_centroids[cc]
+                            return {"code": cc, "name": cc, "country_code": cc, "lat": lat, "lng": lng, "granularity": "country", "confidence": 0.55}
+                    return None
+
+                counts: Dict[str, Dict[str, Any]] = {}
+                unmatched = 0
+                for row in posts:
+                    sub = str(getattr(row, "subreddit", "") or "")
+                    ttl = str(getattr(row, "title", "") or "")
+                    txt = str(getattr(row, "selftext", "") or "")
+                    loc = infer_location(sub, ttl, txt)
+                    if not loc:
+                        unmatched += 1
+                        continue
+                    key = f"{loc['granularity']}:{loc['code']}"
+                    if key not in counts:
+                        counts[key] = {**loc, "count": 0}
+                    counts[key]["count"] += 1
+
+                points = []
+                for item in sorted(counts.values(), key=lambda kv: kv["count"], reverse=True):
+                    cnt = int(item["count"])
+                    label = f"{item['name']} ({item['granularity']}, conf {int(float(item['confidence']) * 100)}%): {cnt} posts"
+                    points.append({
+                        "location_code": item["code"],
+                        "location_name": item["name"],
+                        "country_code": item["country_code"],
+                        "granularity": item["granularity"],
+                        "confidence": float(item["confidence"]),
+                        "lat": float(item["lat"]),
+                        "lng": float(item["lng"]),
+                        "count": cnt,
+                        "label": label,
+                    })
+
+                return Response.json({
+                    "range": range_key,
+                    "pain_point": selected_pain_point,
+                    "pain_points": pain_points[:100],
+                    "points": points[:100],
+                    "matched_posts": int(sum(int(v.get("count", 0)) for v in counts.values())),
+                    "unmatched_posts": int(unmatched),
+                    "anchor_utc": int(anchor_dt.timestamp()),
+                }, headers=_cors_headers())
+            except Exception as e:
+                return Response.json({"error": str(e)}, status=500, headers=_cors_headers())
+
         # POST /features/reddit/pain-analysis-chart
         # Body: { niche_id, chart_type: "impact_bar" | "scatter" | "category_bar" | "severity_dist" }
         # Uses matplotlib (Pyodide) to generate a PNG chart and return it as base64.
@@ -973,7 +1228,15 @@ class Default(WorkerEntrypoint):
                 body = await request.json()
                 body_py = body.to_py() if hasattr(body, "to_py") else body
                 niche_id   = str(body_py.get("niche_id", "")).strip()
-                subreddits = [str(s).strip().lower().lstrip("r/") for s in (body_py.get("subreddits") or []) if str(s).strip()]
+                subreddits = []
+                for s in (body_py.get("subreddits") or []):
+                    raw = str(s).strip().lower()
+                    if not raw:
+                        continue
+                    # NOTE: do not use .lstrip("r/"): it strips any leading 'r' chars (e.g. "realestate" -> "ealestate")
+                    normalized = raw[2:] if raw.startswith("r/") else raw
+                    if normalized:
+                        subreddits.append(normalized)
                 user_id    = payload.get("sub")
                 force      = bool(body_py.get("force", False))
 
@@ -1004,8 +1267,7 @@ class Default(WorkerEntrypoint):
                             pass  # cache corrupt — fall through to fresh fetch
 
                 # ── Fetch hot posts from Reddit public JSON ───────
-                all_titles = []
-                sub_post_map = {}  # subreddit → list of titles
+                all_posts = []
 
                 for sub in subreddits:
                     reddit_url = f"https://www.reddit.com/r/{sub}/hot.json?limit=25"
@@ -1015,27 +1277,31 @@ class Default(WorkerEntrypoint):
                             headers={"User-Agent": "PainPointer/1.0"}
                         )
                         if int(reddit_resp.status) != 200:
-                            sub_post_map[sub] = []
                             continue
                         reddit_json = await reddit_resp.json()
                         reddit_data = reddit_json.to_py() if hasattr(reddit_json, "to_py") else {}
                         posts_raw = (reddit_data.get("data") or {}).get("children") or []
-                        titles = []
                         for child in posts_raw:
                             post = (child.get("data") or {}) if isinstance(child, dict) else {}
                             title = (post.get("title") or "").strip()
-                            if title and not post.get("stickied", False):
-                                titles.append(title)
-                        sub_post_map[sub] = titles
-                        all_titles.extend(titles)
+                            if not title or post.get("stickied", False):
+                                continue
+                            permalink = str(post.get("permalink") or "")
+                            url = f"https://reddit.com{permalink}" if permalink else str(post.get("url") or "")
+                            all_posts.append({
+                                "title": title[:300],
+                                "url": url,
+                                "subreddit": sub,
+                            })
                     except Exception:
-                        sub_post_map[sub] = []
+                        continue
 
-                if not all_titles:
+                if not all_posts:
                     return Response.json({"error": "Could not fetch posts from Reddit. Try again shortly."}, status=502, headers=_cors_headers())
 
                 # ── Build GPT prompt ─────────────────────────────
-                post_lines = "\n".join(f"{i+1}. {t}" for i, t in enumerate(all_titles[:150]))
+                source_posts = all_posts[:150]
+                post_lines = "\n".join(f"{i+1}. [{p['subreddit']}] {p['title']}" for i, p in enumerate(source_posts))
                 subreddit_list = ", ".join(f"r/{s}" for s in subreddits)
 
                 prompt = (
@@ -1047,6 +1313,7 @@ class Default(WorkerEntrypoint):
                     f'- "severity": integer 1-10 (how much pain/urgency this represents)\n'
                     f'- "count": how many of the titles relate to this theme\n'
                     f'- "example_title": the single most representative title from the list\n'
+                    f'- "source_indices": array of up to 3 integer indices pointing to the titles list above\n'
                     f'- "category": one of: Frustration, How-To Request, Broken/Not Working, Feature Request, Complaint, Cost/Value, Other\n\n'
                     f'Return a JSON object with a single key "themes" containing an array of 5 objects.\n\n'
                     f"Titles:\n{post_lines}"
@@ -1087,10 +1354,35 @@ class Default(WorkerEntrypoint):
                 except Exception:
                     return Response.json({"error": "Failed to parse AI response", "raw": content[:300]}, status=500, headers=_cors_headers())
 
+                # Attach openable post links for each theme using source_indices.
+                for theme in themes:
+                    if not isinstance(theme, dict):
+                        continue
+                    idxs = theme.get("source_indices") or []
+                    related_posts = []
+                    if isinstance(idxs, list):
+                        for idx in idxs[:3]:
+                            try:
+                                i = int(idx) - 1
+                            except Exception:
+                                continue
+                            if 0 <= i < len(source_posts):
+                                related_posts.append(source_posts[i])
+                    # fallback: best-effort matching by example_title
+                    if not related_posts:
+                        example = str(theme.get("example_title") or "").strip().lower()
+                        if example:
+                            for p in source_posts:
+                                if example in p["title"].lower() or p["title"].lower() in example:
+                                    related_posts.append(p)
+                                    if len(related_posts) >= 3:
+                                        break
+                    theme["related_posts"] = related_posts
+
                 result = {
                     "themes":       themes,
                     "subreddits":   subreddits,
-                    "post_count":   len(all_titles),
+                    "post_count":   len(all_posts),
                     "cached":       False,
                     "created_at":   now,
                 }

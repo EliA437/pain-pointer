@@ -10,6 +10,7 @@ interface Theme {
   count: number
   example_title: string
   category: string
+  related_posts?: { title: string; url: string; subreddit?: string }[]
 }
 
 interface ThemeResult {
@@ -182,6 +183,26 @@ export function ViewTopTheme() {
                   <span className="vtt-card-count">{theme.count} posts</span>
                   <span className="vtt-card-example">"{theme.example_title}"</span>
                 </div>
+
+                {theme.related_posts && theme.related_posts.length > 0 && (
+                  <div className="vtt-related">
+                    <span className="vtt-related-label">Open related posts:</span>
+                    <div className="vtt-related-links">
+                      {theme.related_posts.map((post, idx) => (
+                        <a
+                          key={`${post.url}-${idx}`}
+                          href={post.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="vtt-related-link"
+                        >
+                          {post.subreddit ? `r/${post.subreddit} · ` : ''}
+                          {post.title}
+                        </a>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           ))}
